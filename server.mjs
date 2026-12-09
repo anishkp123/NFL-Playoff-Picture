@@ -3,14 +3,17 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {conferences,teams,points,sample,bracket,score} from './teams.mjs';
 
 const token=()=>randomBytes(24).toString('hex');
-const dbPath=new URL('./state.json',import.meta.url);
+const dataDir=process.env.POOL_DATA_DIR||fileURLToPath(new URL('.',import.meta.url));
+const dbPath=join(dataDir,'state.json');
 let pools=[];
 try {pools=JSON.parse(readFileSync(dbPath,'utf8'));} catch(e){if(e.code!=='ENOENT')throw e;}
 function save(){
- const temp=new URL('./state.tmp',import.meta.url);
+ const temp=join(dataDir,'state.tmp');
  writeFileSync(temp,JSON.stringify(pools),{mode:0o600});
  renameSync(temp,dbPath);
 }
@@ -223,5 +226,5 @@ async function refresh(){
   }catch(e){console.error('Could not refresh ESPN season',season,e.message.split('\n')[0]);}
  }
 }
-server.listen(Number(process.env.PORT||3000),'0.0.0.0',refresh);
+server.listen(Number(process.env.PORT||3000),process.env.BIND_ADDRESS||'0.0.0.0',refresh);
 setInterval(refresh,300_000).unref();
