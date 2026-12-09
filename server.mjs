@@ -1,0 +1,227 @@
+import {createServer} from 'node:http';
+import {randomBytes} from 'node:crypto';
+import {readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {conferences,teams,points,sample,bracket,score} from './teams.mjs';
+
+const token=()=>randomBytes(24).toString('hex');
+const dbPath=new URL('./state.json',import.meta.url);
+let pools=[];
+try {pools=JSON.parse(readFileSync(dbPath,'utf8'));} catch(e){if(e.code!=='ENOENT')throw e;}
+function save(){
+ const temp=new URL('./state.tmp',import.meta.url);
+ writeFileSync(temp,JSON.stringify(pools),{mode:0o600});
+ renameSync(temp,dbPath);
+}
+const exec=promisify(execFile);
+async function feed(url){
+ const {stdout}=await exec('curl',['-fsS','--max-time','15',url],{maxBuffer:4e6});
+ return JSON.parse(stdout);
+}
+const espn='https://site.api.espn.com/apis';
+const standingsCache=new Map();
+const standingsPending=new Map();
+function playoffPicture(standings,season,time){
+  const seeds={};
+  const clinched=[];
+  for(const c of conferences){
+   const entries=standings.children.find(group=>group.abbreviation===c)?.standings.entries||[];
+   seeds[c]=Array(7).fill(null);
+   const gamesPlayed=[];
+   for(const e of entries){
+    const stat=name=>e.stats.find(s=>s.name===name)?.value;
+    const seed=stat('playoffSeed');
+    const id=e.team.abbreviation;
+    gamesPlayed.push(stat('wins')+stat('losses')+stat('ties'));
+    if(Number.isInteger(seed)&&seed>=1&&seed<=7&&teams[id]?.conference===c){
+     seeds[c][seed-1]=id;
+    }
+   }
+   if(new Set(seeds[c]).size!==7||seeds[c].includes(null))return null;
+   clinched.push(gamesPlayed.length===16&&gamesPlayed.every(n=>n>=17));
+  }
+ return {seeds,final:clinched.every(Boolean),label:'ESPN • '+season+' season',time};
+}
+function getStandings(season){
+ if(standingsPending.has(season))return standingsPending.get(season);
+ const saved=standingsCache.get(season);
+ if(saved&&Date.now()-saved.time<300_000)return Promise.resolve(saved);
+ const task=feed(espn+'/v2/sports/football/nfl/standings?season='+season).then(standings=>{
+  if(standings.season?.year!==season)throw Error('ESPN returned standings for a different season.');
+  const records={};
+  for(const group of standings.children){
+   for(const entry of group.standings.entries){
+    const id=entry.team.abbreviation;
+    const stat=name=>entry.stats.find(item=>item.name===name)?.value;
+    const [wins,losses,ties]=['wins','losses','ties'].map(stat);
+    if(Object.hasOwn(teams,id)&&[wins,losses,ties].every(Number.isInteger)){
+     records[id]=[wins,losses,...(ties?[ties]:[])].join('-');
+    }
+   }
+  }
+  if(Object.keys(records).length!==Object.keys(teams).length)throw Error('Team records are incomplete.');
+  const time=Date.now();
+  const result={picture:playoffPicture(standings,season,time),records,time};
+  standingsCache.set(season,result);
+  return result;
+ }).finally(()=>standingsPending.delete(season));
+ standingsPending.set(season,task);
+ return task;
+}
+const cache=new Map();
+const pending=new Map();
+function sync(season,force=false){
+ if(pending.has(season))return pending.get(season);
+ const cached=cache.get(season);
+ if(cached&&!force&&Date.now()-cached.time<300_000)return Promise.resolve(cached);
+ const task=(async()=>{
+  const months=['01','02','03'].map(month=>espn+'/site/v2/sports/football/nfl/scoreboard?limit=100&dates='+(season+1)+month);
+  const [{picture},...boards]=await Promise.all([getStandings(season),...months.map(feed)]);
+  if(!picture)throw Error('ESPN has not published a complete playoff picture for this season.');
+  const games=[];
+  const seen=new Set();
+  for(const event of boards.flatMap(b=>b.events)){
+   const contest=event.competitions[0];
+   const headline=contest.notes?.[0]?.headline||'';
+   const round=['Wild Card','Divisional','Championship','Super Bowl'].findIndex(label=>headline.includes(label));
+   if(seen.has(event.id)||event.season.type!==3||event.season.year!==season||!contest.status.type.completed||round<0)continue;
+   const winner=contest.competitors.find(team=>team.winner)?.team.abbreviation;
+   if(!teams[winner])continue;
+   const game={round,winner};
+   if(round===3){
+    for(const team of contest.competitors){
+     const conference=teams[team.team.abbreviation]?.conference;
+     if(conference)game[conference.toLowerCase()]=Number(team.score);
+    }
+    if(!Number.isInteger(game.afc)||!Number.isInteger(game.nfc))continue;
+   }
+   seen.add(event.id);
+   games.push(game);
+  }
+  const result={...picture,games,time:Date.now()};
+  cache.set(season,result);
+  return result;
+ })().finally(()=>pending.delete(season));
+ pending.set(season,task);
+ return task;
+}
+const locked=p=>Boolean(p.lock&&Date.now()>=Date.parse(p.lock));
+async function dashboard(p,m){
+ const records=await getStandings(p.season).catch(()=>standingsCache.get(p.season));
+ const rows=p.members.filter(x=>x.entry).map(x=>({name:x.name,id:x.id,...score(x.entry,p.results,p.rules),entry:locked(p)||x.id===m.id?x.entry:null}));
+ rows.sort((a,b)=>b.total-a.total||(a.error??Infinity)-(b.error??Infinity));
+ return {name:p.name,season:p.season,lock:p.lock,locked:locked(p),live:p.live,results:p.results,records:records?.records||{},picture:records?.picture||null,rows,rules:p.rules,
+  count:p.members.length,me:{id:m.id,name:m.name,owner:m.id===p.owner,entry:m.entry},invite:m.id===p.owner?p.invite:null};
+}
+function demoMembers(){
+ return ['Alex Morgan','Jordan Lee','Sam Carter'].map((name,i)=>{
+  const seeds=structuredClone(sample.seeds);
+  if(i>0)[seeds.AFC[2],seeds.AFC[4]]=[seeds.AFC[4],seeds.AFC[2]];
+  if(i>1)[seeds.NFC[5],seeds.NFC[6]]=[seeds.NFC[6],seeds.NFC[5]];
+  const picks={};
+  for(const round of [0,1,2,3])for(const g of bracket(seeds,picks).filter(g=>g.round===round))picks[g.id]=g.a;
+  return {id:token(),name,entry:{seeds,picks,score:[27,24]}};
+ });
+}
+function validEntry(b){
+ const {seeds,picks,score:prediction}=b;
+ if(!seeds||!picks||!Array.isArray(prediction)||prediction.length!==2||prediction.some(n=>!Number.isInteger(n)||n<0||n>99)||prediction[0]===prediction[1])return false;
+ for(const c of conferences){
+  const s=seeds[c];
+  if(!Array.isArray(s)||s.length!==7||new Set(s).size!==7||s.some(id=>!Object.hasOwn(teams,id)||teams[id].conference!==c)||new Set(s.slice(0,4).map(id=>teams[id].division)).size!==4)return false;
+ }
+ const games=bracket(seeds,picks);
+ if(games.some(g=>!g.winner))return false;
+ return games.at(-1).winner===(prediction[0]>prediction[1]?games.at(-1).a:games.at(-1).b);
+}
+function reply(res,code,data){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
+async function body(req){
+ let raw='';
+ for await(const chunk of req){
+  raw+=chunk;
+  if(raw.length>16000)throw Error('Request is too large.');
+ }
+ return JSON.parse(raw||'{}');
+}
+function addMember(p,name){
+ const m={id:token(),name,entry:null,session:token()};
+ p.members.push(m);
+ return m;
+}
+function session(req,res,m){
+ const secure=req.headers['x-forwarded-proto']==='https'||req.socket.encrypted;
+ res.setHeader('Set-Cookie','pool_session='+m.session+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'+(secure?'; Secure':''));
+}
+const assets={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/teams.mjs':['teams.mjs','text/javascript']};
+const server=createServer(async(req,res)=>{
+ const path=new URL(req.url,'http://localhost').pathname;
+ if(req.method==='GET'&&assets[path]){
+  const [file,type]=assets[path];
+  res.writeHead(200,{'Content-Type':type,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+  return res.end(readFileSync(new URL(file,import.meta.url)));
+ }
+ try{
+  const key=req.headers.cookie?.match(/(?:^|; )pool_session=([a-f0-9]+)/)?.[1];
+  let p=key?pools.find(pool=>pool.members.some(m=>m.session===key)):null;
+  let m=p?.members.find(x=>x.session===key);
+  if(req.method==='POST'&&['/api/create','/api/join'].includes(path)){
+   const b=await body(req);
+   const name=typeof b.name==='string'?b.name.trim().slice(0,40):'';
+   if(!name)return reply(res,400,{error:'Enter your display name.'});
+   if(path.endsWith('create')){
+    p={name:String(b.pool||'NFL Playoff Pics').trim().slice(0,60)||'NFL Playoff Pics',invite:token(),season:2026,lock:null,live:false,results:sample,rules:{...points},members:b.demo?demoMembers():[]};
+    m=addMember(p,name);
+    p.owner=m.id;
+    pools.push(p);
+   }else{
+    if(m)return reply(res,409,{error:'Open the invite in a separate browser profile to keep your current pool session.'});
+    p=pools.find(pool=>pool.invite===b.invite);
+    if(!p)return reply(res,403,{error:'This invite is invalid.'});
+    if(locked(p))return reply(res,409,{error:'This pool has already locked.'});
+    if(p.members.some(x=>x.name.toLowerCase()===name.toLowerCase()))return reply(res,409,{error:'That display name is already taken.'});
+    m=addMember(p,name);
+   }
+   save();
+   session(req,res,m);
+   return reply(res,200,await dashboard(p,m));
+  }
+  if(req.method==='GET'&&path==='/api/pool')return reply(res,200,p?await dashboard(p,m):null);
+  if(!p)return reply(res,401,{error:'Join with an invitation or create your own pool.'});
+  if(req.method==='POST'&&path==='/api/entry'){
+   const b=await body(req);
+   if(locked(p))return reply(res,409,{error:'Picks have locked.'});
+   if(!validEntry(b))return reply(res,400,{error:'Complete all 14 seeds, pick one winner per division and per game, and enter a Super Bowl score that matches your winner.'});
+   m.entry={seeds:b.seeds,picks:b.picks,score:b.score};
+   save();
+   return reply(res,200,await dashboard(p,m));
+  }
+  if(req.method==='POST'&&path==='/api/settings'){
+   if(m.id!==p.owner)return reply(res,403,{error:'Only the commissioner can change settings.'});
+   const b=await body(req);
+   const season=Number(b.season);
+   if(!Number.isInteger(season)||season<2021||season>2099)throw Error('Enter a supported NFL season year.');
+   if(b.lock&&!Number.isFinite(Date.parse(b.lock)))throw Error('Enter a valid lock time.');
+   const rules=Object.fromEntries(Object.keys(points).map(k=>[k,Number(b.rules?.[k])]));
+   if(Object.values(rules).some(n=>!Number.isInteger(n)||n<0||n>100))throw Error('Point values must be whole numbers from 0 to 100.');
+   const results=b.live?await sync(season,true):sample;
+   Object.assign(p,{season,lock:b.lock||null,rules,live:Boolean(b.live),results});
+   save();
+   return reply(res,200,await dashboard(p,m));
+  }
+  return reply(res,404,{error:'Page not found.'});
+ }catch(e){
+  return reply(res,400,{error:e.message.startsWith('Command failed')?'The ESPN feed is temporarily unavailable. Your existing results are still saved.':e.message});
+ }
+});
+async function refresh(){
+ for(const p of pools.filter(pool=>pool.live)){
+  const season=p.season;
+  try{
+   const results=await sync(season);
+   if(p.live&&p.season===season){p.results=results;save();}
+  }catch(e){console.error('Could not refresh ESPN season',season,e.message.split('\n')[0]);}
+ }
+}
+server.listen(Number(process.env.PORT||3000),'0.0.0.0',refresh);
+setInterval(refresh,300_000).unref();
