@@ -1,3 +1,5 @@
+import {account,accounts,register} from './accounts.mjs';
+
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
@@ -117,16 +119,6 @@ async function dashboard(p,m){
  return {name:p.name,season:p.season,lock:p.lock,locked:locked(p),live:p.live,results:p.results,records:records?.records||{},picture:records?.picture||null,rows,rules:p.rules,
   count:p.members.length,me:{id:m.id,name:m.name,owner:m.id===p.owner,entry:m.entry},invite:m.id===p.owner?p.invite:null};
 }
-function demoMembers(){
- return ['Alex Morgan','Jordan Lee','Sam Carter'].map((name,i)=>{
-  const seeds=structuredClone(sample.seeds);
-  if(i>0)[seeds.AFC[2],seeds.AFC[4]]=[seeds.AFC[4],seeds.AFC[2]];
-  if(i>1)[seeds.NFC[5],seeds.NFC[6]]=[seeds.NFC[6],seeds.NFC[5]];
-  const picks={};
-  for(const round of [0,1,2,3])for(const g of bracket(seeds,picks).filter(g=>g.round===round))picks[g.id]=g.a;
-  return {id:token(),name,entry:{seeds,picks,score:[27,24]}};
- });
-}
 function validEntry(b){
  const {seeds,picks,score:prediction}=b;
  if(!seeds||!picks||!Array.isArray(prediction)||prediction.length!==2||prediction.some(n=>!Number.isInteger(n)||n<0||n>99)||prediction[0]===prediction[1])return false;
@@ -147,57 +139,60 @@ async function body(req){
  }
  return JSON.parse(raw||'{}');
 }
-function addMember(p,name){
- const m={id:token(),name,entry:null,session:token()};
- p.members.push(m);
- return m;
-}
-function session(req,res,m){
- const secure=req.headers['x-forwarded-proto']==='https'||req.socket.encrypted;
- res.setHeader('Set-Cookie','pool_session='+m.session+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'+(secure?'; Secure':''));
-}
 const assets={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/teams.mjs':['teams.mjs','text/javascript']};
-const server=createServer(async(req,res)=>{
- const path=new URL(req.url,'http://localhost').pathname;
- if(req.method==='GET'&&assets[path]){
+export async function handle(req,res,verify,view=dashboard){
+ let path;
+ try{path=new URL(req.url,'http://localhost').pathname;}
+ catch{return reply(res,400,{error:'Invalid URL.'});}
+ if(req.method==='GET'&&Object.hasOwn(assets,path)){
   const [file,type]=assets[path];
-  res.writeHead(200,{'Content-Type':type,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+  res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-cache','Referrer-Policy':'strict-origin','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff'});
   return res.end(readFileSync(new URL(file,import.meta.url)));
  }
  try{
-  const key=req.headers.cookie?.match(/(?:^|; )pool_session=([a-f0-9]+)/)?.[1];
-  let p=key?pools.find(pool=>pool.members.some(m=>m.session===key)):null;
-  let m=p?.members.find(x=>x.session===key);
+  const user=account(req,pools);
+  let {pool:p,member:m}=user;
+  const origin=process.env.PUBLIC_ORIGIN;
+  if(req.method==='GET'&&path==='/api/account'){
+   return reply(res,200,{client:process.env.GOOGLE_CLIENT_ID,origin,authenticated:Boolean(user.sub)});
+  }
+  if(req.method==='POST'){
+   const oldSite=path==='/api/transfer'&&process.env.LEGACY_ORIGIN&&req.headers.origin===process.env.LEGACY_ORIGIN;
+   if(!origin||(!oldSite&&req.headers.origin!==origin)||req.headers['content-type']?.split(';')[0]!=='application/json')
+    return reply(res,403,{error:'Open the configured site to continue.'});
+   if(['/api/google','/api/logout','/api/transfer','/api/claim'].includes(path)){
+    return reply(res,200,await accounts(path,await body(req),user,pools,res,save,verify));
+   }
+  }
   if(req.method==='POST'&&['/api/create','/api/join'].includes(path)){
    const b=await body(req);
+   if(!user.sub||m)return reply(res,403,{error:'Sign in with Google first.'});
    const name=typeof b.name==='string'?b.name.trim().slice(0,40):'';
    if(!name)return reply(res,400,{error:'Enter your display name.'});
    if(path.endsWith('create')){
-    p={name:String(b.pool||'NFL Playoff Pics').trim().slice(0,60)||'NFL Playoff Pics',invite:token(),season:2026,lock:null,live:false,results:sample,rules:{...points},members:b.demo?demoMembers():[]};
-    m=addMember(p,name);
+    p={name:String(b.pool||'NFL Playoff Pics').trim().slice(0,60)||'NFL Playoff Pics',invite:token(),season:2026,lock:null,live:false,results:sample,rules:{...points},members:[]};
+    m=register(user,p,res,name);
     p.owner=m.id;
     pools.push(p);
    }else{
-    if(m)return reply(res,409,{error:'Open the invite in a separate browser profile to keep your current pool session.'});
     p=pools.find(pool=>pool.invite===b.invite);
-    if(!p)return reply(res,403,{error:'This invite is invalid.'});
+    if(!p||typeof b.invite!=='string'||!b.invite)return reply(res,403,{error:'This invite is invalid.'});
     if(locked(p))return reply(res,409,{error:'This pool has already locked.'});
     if(p.members.some(x=>x.name.toLowerCase()===name.toLowerCase()))return reply(res,409,{error:'That display name is already taken.'});
-    m=addMember(p,name);
+    m=register(user,p,res,name);
    }
    save();
-   session(req,res,m);
-   return reply(res,200,await dashboard(p,m));
+   return reply(res,200,await view(p,m));
   }
-  if(req.method==='GET'&&path==='/api/pool')return reply(res,200,p?await dashboard(p,m):null);
-  if(!p)return reply(res,401,{error:'Join with an invitation or create your own pool.'});
+  if(req.method==='GET'&&path==='/api/pool')return reply(res,200,p?await view(p,m):null);
+  if(!p||!user.sub)return reply(res,401,{error:'Join with an invitation or create your own pool.'});
   if(req.method==='POST'&&path==='/api/entry'){
    const b=await body(req);
    if(locked(p))return reply(res,409,{error:'Picks have locked.'});
    if(!validEntry(b))return reply(res,400,{error:'Complete all 14 seeds, pick one winner per division and per game, and enter a Super Bowl score that matches your winner.'});
    m.entry={seeds:b.seeds,picks:b.picks,score:b.score};
    save();
-   return reply(res,200,await dashboard(p,m));
+   return reply(res,200,await view(p,m));
   }
   if(req.method==='POST'&&path==='/api/settings'){
    if(m.id!==p.owner)return reply(res,403,{error:'Only the commissioner can change settings.'});
@@ -210,13 +205,13 @@ const server=createServer(async(req,res)=>{
    const results=b.live?await sync(season,true):sample;
    Object.assign(p,{season,lock:b.lock||null,rules,live:Boolean(b.live),results});
    save();
-   return reply(res,200,await dashboard(p,m));
+   return reply(res,200,await view(p,m));
   }
   return reply(res,404,{error:'Page not found.'});
  }catch(e){
   return reply(res,400,{error:e.message.startsWith('Command failed')?'The ESPN feed is temporarily unavailable. Your existing results are still saved.':e.message});
  }
-});
+}
 async function refresh(){
  for(const p of pools.filter(pool=>pool.live)){
   const season=p.season;
@@ -226,5 +221,11 @@ async function refresh(){
   }catch(e){console.error('Could not refresh ESPN season',season,e.message.split('\n')[0]);}
  }
 }
-server.listen(Number(process.env.PORT||3000),process.env.BIND_ADDRESS||'0.0.0.0',refresh);
-setInterval(refresh,300_000).unref();
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ if(!process.env.GOOGLE_CLIENT_ID||!process.env.PUBLIC_ORIGIN)throw Error('Configure GOOGLE_CLIENT_ID and PUBLIC_ORIGIN.');
+ if(!pools.length)save();
+ const {verify}=await import('./google.mjs');
+ const server=createServer((req,res)=>handle(req,res,verify));
+ server.listen(Number(process.env.PORT||3000),process.env.BIND_ADDRESS||'0.0.0.0',refresh);
+ setInterval(refresh,300_000).unref();
+}

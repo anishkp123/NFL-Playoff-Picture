@@ -9,7 +9,7 @@ const badge=(team)=>team?'<img class="logo" alt="" loading="lazy" src="https://a
 const date=value=>new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
 const rulesLabels=['Playoff team','Division winner bonus','Exact seed bonus',...rounds.map(round=>round+' winner')];
 const blank=()=>({seeds:{AFC:Array(7).fill(''),NFC:Array(7).fill('')},picks:{},score:['','']});
-let data,draft, page='overview',detail=null,toastTimer;
+let auth,data,draft, page='overview',detail=null,toastTimer;
 const activeSeed={AFC:0,NFC:0};
 const themeButton=document.querySelector('#theme');
 function setTheme(theme){
@@ -39,15 +39,48 @@ function toast(message){
 }
 const button=(label,attrs='')=>'<button class="primary" '+attrs+'>'+label+'</button>';
 function entryPage(){
- return (invite&&data?'<section class="panel entry"><div><h2>You’re already signed in</h2><p>To join as another player, open the invitation in a different browser profile.</p></div><div><a class="secondary" href="/">Return to my pool</a></div></section>':
- '<section class="panel entry"><div><h1 style="font:700 35px/1.05 var(--display);margin:0">How to play</h1>'+
+ if(data)return '<section class="panel entry"><h2>Already signed in</h2><div><a href="/">Return to my pool</a><p>Sign out to open a different invitation.</p></div></section>';
+ let form;
+ if(!auth.client||!auth.origin)form='<p>Google sign-in has not been configured.</p>';
+ else if(location.origin!==auth.origin){
+  const url=new URL('/',auth.origin);
+  if(invite)url.searchParams.set('invite',invite);
+  form='<a class="secondary" href="'+esc(url.href)+'">Continue to '+esc(url.host)+'</a>';
+ }else if(!auth.authenticated){
+  form='<div><h2>'+(invite?'Join the pool':'Sign in')+'</h2><p>Use the same Google account on any device to return to your picks. Only your display name appears in the pool.</p><div id="google-login"></div></div>';
+ }else{
+  form='<div><form id="entry-form"><h2>'+(invite?'Join the pool':'Create a pool')+'</h2><label>Display name<input name="name" required maxlength="40" placeholder="Your name"></label>'+
+   (invite?'':'<label>Pool name<input name="pool" maxlength="60" placeholder="NFL Playoff Pics"></label>')+
+   '<div class="actions">'+button(invite?'Join pool':'Create pool')+'</div></form>'+
+   '<details><summary>Already have picks on the old site?</summary><form id="claim"><label>Transfer code<input required name="code" autocomplete="off"></label>'+button('Link my picks')+'</form></details></div>';
+ }
+ return  '<section class="panel entry"><div><h1 style="font:700 35px/1.05 var(--display);margin:0">How to play</h1>'+
  '<ol style="padding-left:1.3em;line-height:1.55;display:grid;gap:12px">'+
  '<li>In each conference, rank the four division winners as seeds 1–4 and three wild cards as seeds 5–7.</li>'+
  '<li>Pick the winner of each game through the Super Bowl. The bracket updates after each round.</li>'+
  '<li>Predict each team’s Super Bowl score for the tiebreaker, then select <strong>Save picks</strong> before the pool locks.</li>'+
- '</ol></div><form id="entry-form"><h2>'+(invite?'Join the pool':'Create a pool')+'</h2><label>Display name<input name="name" required maxlength="40" placeholder="Your name"></label>'+
- (invite?'':'<label>Pool name<input name="pool" maxlength="60" placeholder="NFL Playoff Pics"></label>')+
- '<div class="actions">'+button(invite?'Join pool':'Create pool')+(invite?'':'<button class="secondary" name="demo" value="yes" formnovalidate>Try demo</button>')+'</div></form></section>');
+ '</ol></div>'+form+'</section>';
+}
+function googleLogin(){
+ const box=document.querySelector('#google-login');
+ if(!box)return;
+ const script=document.createElement('script');
+ script.src='https://accounts.google.com/gsi/client';
+ script.onerror=()=>box.textContent='Google sign-in could not load. Refresh to try again.';
+ script.onload=()=>{
+  google.accounts.id.initialize({client_id:auth.client,auto_select:false,callback:async ({credential})=>{
+   try{
+    const result=await api('google',{credential,invite});
+    if(result.returning)location.replace('/');
+    else location.reload();
+   }catch(error){toast(error.message);}
+  }});
+  google.accounts.id.renderButton(box,{theme:'outline',size:'large'});
+ };
+ document.head.append(script);
+}
+function transferPage(){
+ app.innerHTML='<section class="panel entry"><div><h2>Keep your picks</h2><p>Signed in as '+esc(data.me.name)+' in '+esc(data.name)+'. Get a private transfer code here, then sign in with Google on <a target="_blank" rel="noreferrer" href="'+esc(auth.origin)+'">the new site</a>. Choose “Already have picks on the old site?” and paste the code. Do this before creating or joining a pool.</p></div><div><button class="primary" id="transfer">Get transfer code</button><p>Valid for 10 minutes. Never share this code.</p><input readonly aria-label="Private transfer code" id="code" hidden></div></section>';
 }
 function seedTable(c,seeds){
  return '<div class="panel conference"><div class="panel-head"><span class="conf '+c.toLowerCase()+'">'+c+'</span><h3>'+ (c==='AFC'?'American':'National')+' Conference</h3></div>'+
@@ -158,8 +191,10 @@ function settings(){
  '<h2>Scoring</h2><div class="rules">'+Object.keys(data.rules).map((key,i)=>'<label>'+rulesLabels[i]+'<input type="number" name="'+key+'" min="0" max="100" required value="'+data.rules[key]+'"></label>').join('')+'</div>'+button('Save settings')+'</form>';
 }
 function render(){
+ if(data&&!auth.authenticated)return transferPage();
  nav.innerHTML=data?[['overview','Overview'],['leaderboard','Leaderboard'],...(data.me.owner?[['settings','Settings']]:[])].map(([key,label])=>'<button data-page="'+key+'" class="'+(page===key?'active':'')+'">'+label+'</button>').join(''):'';
  identity.innerHTML=data?'<span class="avatar">'+esc(data.me.name.slice(0,2).toUpperCase())+'</span> <span>'+esc(data.me.name)+'</span>':'<span class="private"><b></b> Invite only</span>';
+ if(auth.authenticated)nav.innerHTML+='<button id="logout">Sign out</button>';
  if(!data||(invite&&page==='join'))app.innerHTML=entryPage();
  else if(page==='overview')app.innerHTML=overview();
  else if(page==='picks')app.innerHTML=pickView();
@@ -193,6 +228,17 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');
  if(!el)return;
+ if(el.id==='logout'||el.id==='transfer'){
+  try{
+   if(el.id==='logout'){await api('logout',{});location.reload();return;}
+   const {code}=await api('transfer',{});
+   const input=document.querySelector('#code');
+   input.hidden=false;
+   input.value=code;
+   input.select();
+  }catch(error){toast(error.message);}
+  return;
+ }
  if(el.dataset.page){page=el.dataset.page;detail=null;render();window.scrollTo(0,0);}
  if(el.dataset.detail){
   const row=data.rows.find(row=>row.id===el.dataset.detail);
@@ -248,9 +294,13 @@ document.addEventListener('submit',async e=>{
  const values=Object.fromEntries(new FormData(form));
  if(e.submitter)e.submitter.disabled=true;
  try{
+  if(form.id==='claim'){
+   await api('claim',{code:values.code.trim()});
+   location.replace('/');
+   return;
+  }
   if(form.id==='entry-form'){
-   const demo=e.submitter?.name==='demo';
-   data=await api(invite?'join':'create',{...values,name:values.name|| (demo?'Commissioner':''),demo,invite});
+   data=await api(invite?'join':'create',{...values,invite});
    draft=data.me.entry?structuredClone(data.me.entry):blank();
    history.replaceState(null,'','/');
    page='overview';
@@ -267,16 +317,18 @@ document.addEventListener('submit',async e=>{
  }catch(err){toast(err.message);if(e.submitter)e.submitter.disabled=false;}
 });
 try{
+ auth=await api('account');
  data=await api('pool');
  draft=data?.me.entry?structuredClone(data.me.entry):blank();
  if(invite)page='join';
  render();
+ googleLogin();
 }catch(e){app.textContent=e.message;}
 setInterval(async()=>{
- if(!data)return;
+ if(!data||!auth.authenticated)return;
  try{
   const fresh=await api('pool');
-  if(!fresh)return;
+  if(!fresh||fresh.me.id!==data.me.id){location.reload();return;}
   const changed=JSON.stringify(fresh)!==JSON.stringify(data);
   const lockChanged=fresh.locked!==data.locked;
   const recordsChanged=JSON.stringify(fresh.records)!==JSON.stringify(data.records);

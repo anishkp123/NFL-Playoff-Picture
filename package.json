@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {"test":"node --test test/*.test.mjs","start":"node server.mjs"},
+  "dependencies":{"google-auth-library":"^10.0.0"}
+}
