@@ -38,19 +38,25 @@ function toast(message){
  toastTimer=setTimeout(()=>box.classList.remove('visible'),6500);
 }
 const button=(label,attrs='')=>'<button class="primary" '+attrs+'>'+label+'</button>';
-let signingUp=Boolean(invite);
+let signingUp=true;
 function loginForm(claim=false){
  const creating=claim||signingUp;
- const title=claim?'Keep your picks':!creating?'Sign in':invite?'Join the pool':'Create a pool';
+ const title=claim?'Save login':!creating?'Log in':invite?'Sign up and join pool':'Sign up and create pool';
  const action=claim?'claim':!creating?'login':invite?'join':'create';
- return '<form method="post" id="entry-form" data-action="'+action+'"><h2>'+title+'</h2>'+
-  (claim?'<p>Set a username and password for '+esc(data.me.name)+' in '+esc(data.name)+'. Your existing picks will stay with you.</p>':'')+
+ const options='<div class="account-mode" role="group" aria-label="Account options">'+
+  '<button type="button" data-mode="signup" aria-pressed="'+signingUp+'">Sign up</button>'+
+  '<button type="button" data-mode="login" aria-pressed="'+!signingUp+'">Log in</button></div>';
+ return '<form method="post" id="entry-form" data-action="'+action+'">'+
+  (claim?'<h2>Keep your picks</h2><p>Set a username and password for '+esc(data.me.name)+' in '+esc(data.name)+'. Your existing picks will stay with you.</p>':options)+
   '<label>Username<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32"></label>'+
-  '<label>Password<input type="password" name="password" required maxlength="128" '+(creating?'minlength="15" autocomplete="new-password" placeholder="At least 15 characters"':'autocomplete="current-password"')+'></label>'+
+  '<label>Password<input id="account-password" type="password" name="password" required maxlength="128" '+
+  (creating?'minlength="8" pattern="(?=.*[0-9])(?=.*[\\p{P}\\p{S}]).{8,}" aria-describedby="password-help" autocomplete="new-password"':'autocomplete="current-password"')+'></label>'+
+  (creating?'<small id="password-help">Use at least 8 characters, including a number and a special character such as !, # or $.</small>':'')+
+  '<label class="remember"><input type="checkbox" id="show-password" autocomplete="off"> Show password</label>'+
   (creating&&!claim?'<label>Display name<input name="name" required maxlength="40" placeholder="Name on the leaderboard"></label>'+
    (invite?'':'<label>Pool name<input name="pool" maxlength="60" placeholder="NFL Playoff Pics"></label>'):'')+
   '<label class="remember"><input type="checkbox" name="remember"> Keep me signed in for 30 days on this device</label>'+
-  '<div class="actions">'+button(claim?'Save login':title)+(claim?'':'<button class="secondary" type="button" id="switch-login">'+(creating?'Sign in instead':invite?'Join the pool':'Create a pool')+'</button>')+'</div></form>';
+  '<div class="actions">'+button(title)+'</div></form>';
 }
 function entryPage(){
  if(data)return '<section class="panel entry"><h2>Already signed in</h2><div><a href="/">Return to my pool</a><p>Sign out to open a different invitation.</p></div></section>';
@@ -211,8 +217,10 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');
  if(!el)return;
- if(el.id==='switch-login'){
-  signingUp=!signingUp;
+ if(el.dataset.mode){
+  const next=el.dataset.mode==='signup';
+  if(next===signingUp)return;
+  signingUp=next;
   render();
   document.querySelector('#entry-form input').focus();
   return;
@@ -266,6 +274,11 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('focusin',e=>{
  if(e.target.id==='invite-link')e.target.select();
+});
+document.addEventListener('change',e=>{
+ if(e.target.id==='show-password'){
+  document.querySelector('#account-password').type=e.target.checked?'text':'password';
+ }
 });
 document.addEventListener('input',e=>{
  if(e.target.name==='score0'||e.target.name==='score1')draft.score[Number(e.target.name.at(-1))]=e.target.value;

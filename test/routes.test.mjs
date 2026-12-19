@@ -26,7 +26,7 @@ test('pool invites, private entries, lock permissions and restart',async t=>{
   };
  }
  const a=browser(),b=browser();
- const password='this is for testing purposes';
+ const password='this is for testing purposes1!';
  const player={username:'second',password,name:'B'};
  await a('create',{name:'A'},400);
  await a('login',player,403,'https://other.example');

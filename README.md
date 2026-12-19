@@ -13,7 +13,7 @@ Create a private pool, share its invitation, rank the AFC and NFC seeds, fill ou
 
 Existing players should first open the original HTTPS address in a browser that still has their old session. The app will ask them to set a username and password for that entry. This keeps picks, display name and commissioner privileges. Clearing cookies before upgrading loses this proof of ownership. Names alone cannot restore access.
 
-New players use an invitation to join an existing pool before the lock. The home page also lets anyone start a separate pool. Each username belongs to one pool entry. Use another username to join a second pool. Usernames are case insensitive and globally unique. Passwords must be 15–128 characters. Use a password manager because there is no email reset. Passwords are stored as salted scrypt hashes.
+New players use an invitation to join an existing pool before the lock. The home page also lets anyone start a separate pool. Each username belongs to one pool entry. Use another username to join a second pool. Usernames are case insensitive and globally unique. New passwords must be 8–128 characters and include a number and a special character. Existing passwords still work. Use a password manager because there is no email reset. Passwords are stored as salted scrypt hashes.
 
 Choose **Keep me signed in** only on a personal device. This creates a 30-day session. Otherwise the browser receives a session cookie with a 12-hour server limit. Browser session restore may keep session cookies after closing a window. Sign out on shared devices. Sign-out revokes only the current session. Up to ten sessions per player are retained.
 

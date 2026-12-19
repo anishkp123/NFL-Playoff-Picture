@@ -63,3 +63,7 @@ main{padding:30px 0 45px;min-height:78vh}.hero{position:relative;overflow:hidden
 
 .entry .remember{display:flex;align-items:center;gap:8px;font-weight:500;line-height:1.45;cursor:pointer}
 .entry .remember input{width:17px;height:17px;flex:none;margin:0}
+.account-mode{display:flex;border-bottom:1px solid var(--line);margin-bottom:6px}
+.account-mode button{flex:1;padding:10px 4px;background:transparent;border:0;border-bottom:3px solid transparent;color:var(--muted);font-weight:700;font-size:17px}
+.account-mode button[aria-pressed=true]{border-color:var(--accent);color:var(--text)}
+#password-help{color:var(--muted);line-height:1.5;font-size:13px;margin-top:-4px}

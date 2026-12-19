@@ -49,8 +49,9 @@ function find(pools,name){
 export async function credentials(pools,b,creating){
  const username=typeof b.username==='string'?b.username.trim().toLowerCase():'';
  if(!/^[a-z0-9_.-]{3,32}$/.test(username))throw Error('Use 3–32 letters, digits, dots, hyphens or underscores for your username.');
- if(typeof b.password!=='string'||b.password.length>128||!b.password.length||
-    (creating&&[...b.password].length<15))throw Error('Choose a password of 15–128 characters.');
+ if(typeof b.password!=='string'||b.password.length>128||!b.password.length)throw Error('Enter a password of up to 128 characters.');
+ if(creating&&([...b.password].length<8||!/[0-9]/.test(b.password)||!/[\p{P}\p{S}]/u.test(b.password)))
+  throw Error('Use at least 8 characters, including a number and a special character.');
  if(busy>=3)throw Error('Sign-in is busy. Please try again shortly.');
  const existing=find(pools,username);
  const salt=creating?token():existing?.member.login.salt||token();

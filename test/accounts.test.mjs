@@ -4,7 +4,7 @@ import {account,credentials,signIn,logout,allowAttempt} from '../accounts.mjs';
 
 test('password hashes, session lifetimes and revocation',async()=>{
  process.env.PUBLIC_ORIGIN='https://192.0.2.1';
- const b={username:'Player1',password:'a sample passphrase for tests'};
+ const b={username:'Player1',password:'sample1!'};
  await assert.rejects(credentials([],{...b,password:'short'},true));
  const m={login:await credentials([],b,true)};
  const pools=[{members:[m]}];
@@ -34,4 +34,14 @@ test('limit repeated attempts from the same client',()=>{
  const req={headers:{'x-forwarded-for':'192.0.2.9'}};
  for(let i=0;i<20;i++)assert.ok(allowAttempt(req));
  assert.equal(allowAttempt(req),false);
+});
+test('password rules only apply to new passwords',async()=>{
+ for(const password of ['abcde1!','abcdefgh1','abcdefgh!','abcdef1 ']){
+  await assert.rejects(credentials([],{username:'tester',password},true),/special character/);
+ }
+ const {scryptSync}=await import('node:crypto');
+ const password='my previous password';
+ const hash=scryptSync(password,'salt',64,{N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex');
+ const member={login:{username:'tester',salt:'salt',hash}};
+ assert.equal((await credentials([{members:[member]}],{username:'tester',password},false)).member,member);
 });
