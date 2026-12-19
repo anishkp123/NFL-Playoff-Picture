@@ -42,9 +42,13 @@ function hero(title,copy,actions=''){
  return '<section class="hero"><div class="field" aria-hidden="true"><i>20</i><i>30</i><i>40</i><i>50</i><i>40</i></div><div class="hero-copy"><div class="eyebrow"><b></b> NFL PLAYOFF POOL</div><h1>'+title+'</h1><p>'+copy+'</p>'+actions+'</div></section>';
 }
 function entryPage(){
- return hero('Call your shots.<br><em>Own the postseason.</em>','Pick the playoff field, predict every round, and see who called it best.')+
- (invite&&data?'<section class="panel entry"><div><h2>You’re already signed in</h2><p>To test this invitation as another player, open it in a separate browser profile. If your preview asks you to sign in, use the same Codex account there.</p></div><div><a class="secondary" href="/">Return to my pool</a></div></section>':
- '<section class="panel entry"><div><div class="eyebrow">'+(invite?'PRIVATE INVITATION':'PRIVATE POOLS')+'</div><h2>'+(invite?'Join the pool':'Start your pool')+'</h2><p>'+(invite?'Choose the name your friends will see on the leaderboard.':'Create your group or explore a sample pool with three example entries.')+'</p></div><form id="entry-form"><label>Display name<input name="name" required maxlength="40" placeholder="Your name"></label>'+
+ return (invite&&data?'<section class="panel entry"><div><h2>You’re already signed in</h2><p>To join as another player, open the invitation in a different browser profile.</p></div><div><a class="secondary" href="/">Return to my pool</a></div></section>':
+ '<section class="panel entry"><div><h1 style="font:700 35px/1.05 var(--display);margin:0">How to play</h1>'+
+ '<ol style="padding-left:1.3em;line-height:1.55;display:grid;gap:12px">'+
+ '<li>In each conference, rank the four division winners as seeds 1–4 and three wild cards as seeds 5–7.</li>'+
+ '<li>Pick the winner of each game through the Super Bowl. The bracket updates after each round.</li>'+
+ '<li>Predict each team’s Super Bowl score for the tiebreaker, then select <strong>Save picks</strong> before the pool locks.</li>'+
+ '</ol></div><form id="entry-form"><h2>'+(invite?'Join the pool':'Create a pool')+'</h2><label>Display name<input name="name" required maxlength="40" placeholder="Your name"></label>'+
  (invite?'':'<label>Pool name<input name="pool" maxlength="60" placeholder="NFL Playoff Pics"></label>')+
  '<div class="actions">'+button(invite?'Join pool':'Create pool')+(invite?'':'<button class="secondary" name="demo" value="yes" formnovalidate>Try demo</button>')+'</div></form></section>');
 }
