@@ -38,9 +38,6 @@ function toast(message){
  toastTimer=setTimeout(()=>box.classList.remove('visible'),6500);
 }
 const button=(label,attrs='')=>'<button class="primary" '+attrs+'>'+label+'</button>';
-function hero(title,copy,actions=''){
- return '<section class="hero"><div class="field" aria-hidden="true"><i>20</i><i>30</i><i>40</i><i>50</i><i>40</i></div><div class="hero-copy"><div class="eyebrow"><b></b> NFL PLAYOFF POOL</div><h1>'+title+'</h1><p>'+copy+'</p>'+actions+'</div></section>';
-}
 function entryPage(){
  return (invite&&data?'<section class="panel entry"><div><h2>You’re already signed in</h2><p>To join as another player, open the invitation in a different browser profile.</p></div><div><a class="secondary" href="/">Return to my pool</a></div></section>':
  '<section class="panel entry"><div><h1 style="font:700 35px/1.05 var(--display);margin:0">How to play</h1>'+
@@ -89,9 +86,8 @@ function savedPicks(){
   '<details class="panel disclosure"><summary>My bracket and Super Bowl prediction</summary><p>'+esc(teams[final.a]?.name)+' '+entry.score[0]+' · '+esc(teams[final.b]?.name)+' '+entry.score[1]+'</p>'+matchups(entry,true)+'</details></section>';
 }
 function overview(){
- return hero('The playoff<br><em>picture.</em>','Predict the field. Call the bracket. Find out who knows football best.',
- data.me.owner?'<div class="actions"><a class="secondary" href="#invite-panel">Invite friends</a></div>':'')+
- '<section class="summary"><div><small>YOUR POOL</small><strong>'+esc(data.name)+'</strong></div><div><small>POOL MEMBERS</small><strong>'+data.count+'</strong></div><div><small>ENTRY STATUS</small><strong>'+(data.locked?'Locked':data.me.entry?'Submitted':'Open')+'</strong></div><div><small>PICKS LOCK</small><strong>'+(data.lock?esc(date(data.lock)):'To be set')+'</strong></div></section>'+
+ return '<section class="summary"><div><small>YOUR POOL</small><strong>'+esc(data.name)+'</strong></div><div><small>POOL MEMBERS</small><strong>'+data.count+'</strong></div><div><small>ENTRY STATUS</small><strong>'+(data.locked?'Locked':data.me.entry?'Submitted':'Open')+'</strong></div><div><small>PICKS LOCK</small><strong>'+(data.lock?esc(date(data.lock)):'To be set')+'</strong></div></section>'+
+ (data.me.owner?'<div class="actions"><a class="secondary" href="#invite-panel">Invite friends</a></div>':'')+
  savedPicks()+
  currentPicture()+
  (data.me.owner?invitePanel():'')+rankings();
