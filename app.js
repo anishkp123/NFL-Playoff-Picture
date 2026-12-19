@@ -38,49 +38,29 @@ function toast(message){
  toastTimer=setTimeout(()=>box.classList.remove('visible'),6500);
 }
 const button=(label,attrs='')=>'<button class="primary" '+attrs+'>'+label+'</button>';
+let signingUp=Boolean(invite);
+function loginForm(claim=false){
+ const creating=claim||signingUp;
+ const title=claim?'Keep your picks':!creating?'Sign in':invite?'Join the pool':'Create a pool';
+ const action=claim?'claim':!creating?'login':invite?'join':'create';
+ return '<form method="post" id="entry-form" data-action="'+action+'"><h2>'+title+'</h2>'+
+  (claim?'<p>Set a username and password for '+esc(data.me.name)+' in '+esc(data.name)+'. Your existing picks will stay with you.</p>':'')+
+  '<label>Username<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32"></label>'+
+  '<label>Password<input type="password" name="password" required maxlength="128" '+(creating?'minlength="15" autocomplete="new-password" placeholder="At least 15 characters"':'autocomplete="current-password"')+'></label>'+
+  (creating&&!claim?'<label>Display name<input name="name" required maxlength="40" placeholder="Name on the leaderboard"></label>'+
+   (invite?'':'<label>Pool name<input name="pool" maxlength="60" placeholder="NFL Playoff Pics"></label>'):'')+
+  '<label class="remember"><input type="checkbox" name="remember"> Keep me signed in for 30 days on this device</label>'+
+  '<div class="actions">'+button(claim?'Save login':title)+(claim?'':'<button class="secondary" type="button" id="switch-login">'+(creating?'Sign in instead':invite?'Join the pool':'Create a pool')+'</button>')+'</div></form>';
+}
 function entryPage(){
  if(data)return '<section class="panel entry"><h2>Already signed in</h2><div><a href="/">Return to my pool</a><p>Sign out to open a different invitation.</p></div></section>';
- let form;
- if(!auth.client||!auth.origin)form='<p>Google sign-in has not been configured.</p>';
- else if(location.origin!==auth.origin){
-  const url=new URL('/',auth.origin);
-  if(invite)url.searchParams.set('invite',invite);
-  form='<a class="secondary" href="'+esc(url.href)+'">Continue to '+esc(url.host)+'</a>';
- }else if(!auth.authenticated){
-  form='<div><h2>'+(invite?'Join the pool':'Sign in')+'</h2><p>Use the same Google account on any device to return to your picks. Only your display name appears in the pool.</p><div id="google-login"></div></div>';
- }else{
-  form='<div><form id="entry-form"><h2>'+(invite?'Join the pool':'Create a pool')+'</h2><label>Display name<input name="name" required maxlength="40" placeholder="Your name"></label>'+
-   (invite?'':'<label>Pool name<input name="pool" maxlength="60" placeholder="NFL Playoff Pics"></label>')+
-   '<div class="actions">'+button(invite?'Join pool':'Create pool')+'</div></form>'+
-   '<details><summary>Already have picks on the old site?</summary><form id="claim"><label>Transfer code<input required name="code" autocomplete="off"></label>'+button('Link my picks')+'</form></details></div>';
- }
+ const form=loginForm();
  return  '<section class="panel entry"><div><h1 style="font:700 35px/1.05 var(--display);margin:0">How to play</h1>'+
  '<ol style="padding-left:1.3em;line-height:1.55;display:grid;gap:12px">'+
  '<li>In each conference, rank the four division winners as seeds 1–4 and three wild cards as seeds 5–7.</li>'+
  '<li>Pick the winner of each game through the Super Bowl. The bracket updates after each round.</li>'+
  '<li>Predict each team’s Super Bowl score for the tiebreaker, then select <strong>Save picks</strong> before the pool locks.</li>'+
  '</ol></div>'+form+'</section>';
-}
-function googleLogin(){
- const box=document.querySelector('#google-login');
- if(!box)return;
- const script=document.createElement('script');
- script.src='https://accounts.google.com/gsi/client';
- script.onerror=()=>box.textContent='Google sign-in could not load. Refresh to try again.';
- script.onload=()=>{
-  google.accounts.id.initialize({client_id:auth.client,auto_select:false,callback:async ({credential})=>{
-   try{
-    const result=await api('google',{credential,invite});
-    if(result.returning)location.replace('/');
-    else location.reload();
-   }catch(error){toast(error.message);}
-  }});
-  google.accounts.id.renderButton(box,{theme:'outline',size:'large'});
- };
- document.head.append(script);
-}
-function transferPage(){
- app.innerHTML='<section class="panel entry"><div><h2>Keep your picks</h2><p>Signed in as '+esc(data.me.name)+' in '+esc(data.name)+'. Get a private transfer code here, then sign in with Google on <a target="_blank" rel="noreferrer" href="'+esc(auth.origin)+'">the new site</a>. Choose “Already have picks on the old site?” and paste the code. Do this before creating or joining a pool.</p></div><div><button class="primary" id="transfer">Get transfer code</button><p>Valid for 10 minutes. Never share this code.</p><input readonly aria-label="Private transfer code" id="code" hidden></div></section>';
 }
 function seedTable(c,seeds){
  return '<div class="panel conference"><div class="panel-head"><span class="conf '+c.toLowerCase()+'">'+c+'</span><h3>'+ (c==='AFC'?'American':'National')+' Conference</h3></div>'+
@@ -191,7 +171,10 @@ function settings(){
  '<h2>Scoring</h2><div class="rules">'+Object.keys(data.rules).map((key,i)=>'<label>'+rulesLabels[i]+'<input type="number" name="'+key+'" min="0" max="100" required value="'+data.rules[key]+'"></label>').join('')+'</div>'+button('Save settings')+'</form>';
 }
 function render(){
- if(data&&!auth.authenticated)return transferPage();
+ if(data&&!auth.authenticated){
+  app.innerHTML='<section class="panel entry">'+loginForm(true)+'</section>';
+  return;
+ }
  nav.innerHTML=data?[['overview','Overview'],['leaderboard','Leaderboard'],...(data.me.owner?[['settings','Settings']]:[])].map(([key,label])=>'<button data-page="'+key+'" class="'+(page===key?'active':'')+'">'+label+'</button>').join(''):'';
  identity.innerHTML=data?'<span class="avatar">'+esc(data.me.name.slice(0,2).toUpperCase())+'</span> <span>'+esc(data.me.name)+'</span>':'<span class="private"><b></b> Invite only</span>';
  if(auth.authenticated)nav.innerHTML+='<button id="logout">Sign out</button>';
@@ -228,15 +211,14 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');
  if(!el)return;
- if(el.id==='logout'||el.id==='transfer'){
-  try{
-   if(el.id==='logout'){await api('logout',{});location.reload();return;}
-   const {code}=await api('transfer',{});
-   const input=document.querySelector('#code');
-   input.hidden=false;
-   input.value=code;
-   input.select();
-  }catch(error){toast(error.message);}
+ if(el.id==='switch-login'){
+  signingUp=!signingUp;
+  render();
+  document.querySelector('#entry-form input').focus();
+  return;
+ }
+ if(el.id==='logout'){
+  try{await api('logout',{});location.reload();}catch(error){toast(error.message);}
   return;
  }
  if(el.dataset.page){page=el.dataset.page;detail=null;render();window.scrollTo(0,0);}
@@ -294,16 +276,10 @@ document.addEventListener('submit',async e=>{
  const values=Object.fromEntries(new FormData(form));
  if(e.submitter)e.submitter.disabled=true;
  try{
-  if(form.id==='claim'){
-   await api('claim',{code:values.code.trim()});
+  if(form.id==='entry-form'){
+   await api(form.dataset.action,{...values,remember:values.remember==='on',invite});
    location.replace('/');
    return;
-  }
-  if(form.id==='entry-form'){
-   data=await api(invite?'join':'create',{...values,invite});
-   draft=data.me.entry?structuredClone(data.me.entry):blank();
-   history.replaceState(null,'','/');
-   page='overview';
   }
   if(form.id==='score-form'){
    data=await api('entry',{...draft,score:draft.score.map(Number)});
@@ -322,7 +298,6 @@ try{
  draft=data?.me.entry?structuredClone(data.me.entry):blank();
  if(invite)page='join';
  render();
- googleLogin();
 }catch(e){app.textContent=e.message;}
 setInterval(async()=>{
  if(!data||!auth.authenticated)return;

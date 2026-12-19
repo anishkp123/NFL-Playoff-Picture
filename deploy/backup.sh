@@ -20,6 +20,11 @@ else
   echo 'Pool state is missing or empty.' >&2
   exit 1
 fi
+if [[ -z "$BACKUP_BUCKET" ]]; then
+ find "$dir" -type f -name '*.json' -mtime +30 -delete
+ echo "Local backup only: $file"
+ exit 0
+fi
 owner=$(/snap/bin/aws sts get-caller-identity --query Account --output text)
 /snap/bin/aws s3api put-object --bucket "$BACKUP_BUCKET" --expected-bucket-owner "$owner" \
   --key "$key" --body "$file" --server-side-encryption AES256 >/dev/null

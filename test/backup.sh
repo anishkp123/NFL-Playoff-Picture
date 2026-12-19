@@ -16,5 +16,8 @@ bash "$work/backup" --initial
 echo '[{"members":[]}]' > "$work/state.json"
 bash "$work/backup"
 cmp "$work/state.json" "$work"/backups/*.json
+echo 'BACKUP_BUCKET=' >> "$work/env"
+rm "$work/aws"
+bash "$work/backup"
 echo broken > "$work/state.json"
 if bash "$work/backup" 2>/dev/null; then exit 1; fi

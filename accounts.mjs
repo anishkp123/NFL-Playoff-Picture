@@ -1,93 +1,67 @@
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
+
+const derive=promisify(scrypt);
 const token=()=>randomBytes(24).toString('hex');
 const digest=value=>createHash('sha256').update(value).digest('hex');
-const day=86400000;
-const pending=new Map(), transfers=new Map();
-function remember(map,key,value){
+const options={N:32768,r:8,p:3,maxmem:64*1024*1024};
+const attempts=new Map();
+let busy=0;
+export function allowAttempt(req){
+ const address=req.headers['x-forwarded-for']||req.socket?.remoteAddress||'local';
  const now=Date.now();
- for(const [id,item] of map)if(item.expires<=now)map.delete(id);
- if(map.size>=5000)throw Error('Please try again later.');
- map.set(key,{...value,expires:now+600000});
-}
-function lookup(map,key){
- const item=map.get(key);
- if(item?.expires>Date.now())return item;
-}
-function cookie(res,value,seconds){
- res.setHeader('Set-Cookie','pool_session='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+seconds+(process.env.PUBLIC_ORIGIN?.startsWith('https:')?'; Secure':''));
-}
-function signedIn(res,m){
- const key=token();
- m.sessions=[...(m.sessions||[]).filter(x=>x.expires>Date.now()).slice(-9),
-  {hash:digest(key),expires:Date.now()+30*day}];
- cookie(res,key,30*86400);
+ for(const [ip,record] of attempts)if(record.until<=now)attempts.delete(ip);
+ if(!attempts.has(address))attempts.set(address,{count:0,until:now+60000});
+ return ++attempts.get(address).count<=20;
 }
 export function account(req,pools){
- const key=req.headers.cookie?.match(/(?:^|; )pool_session=([a-f0-9]{48})(?:;|$)/)?.[1];
+ const key=req.headers.cookie?.match(/(?:^|; *)pool_session=([a-f0-9]{48})(?:;|$)/)?.[1];
  if(!key)return {};
  const hash=digest(key);
  for(const pool of pools){
-  const member=pool.members.find(x=>x.session===key||x.sessions?.some(s=>s.hash===hash&&s.expires>Date.now()));
-  if(member)return {key,pool,member,sub:member.googleId};
+  const member=pool.members.find(x=>(!x.login&&x.session===key)||x.sessions?.some(s=>s.hash===hash&&s.expires>Date.now()));
+  if(member)return {key,pool,member};
  }
- return {key,sub:lookup(pending,key)?.sub};
+ return {};
 }
-export function register(user,p,res,name){
- if(!user.sub||user.member||!lookup(pending,user.key))throw Error('Sign in with Google first.');
- if(p.members.some(m=>m.googleId===user.sub))throw Error('You already joined this pool. Sign in again.');
- const m={id:token(),name,googleId:user.sub,entry:null};
- p.members.push(m);
- pending.delete(user.key);
- signedIn(res,m);
- return m;
+function cookie(res,key,seconds){
+ const secure=process.env.PUBLIC_ORIGIN?.startsWith('https:')?'; Secure':'';
+ const age=seconds===undefined?'':'; Max-Age='+seconds;
+ res.setHeader('Set-Cookie','pool_session='+key+'; Path=/; HttpOnly; SameSite=Lax'+secure+age);
 }
-export async function accounts(path,b,user,pools,res,save,verify){
- const {member:m,key,sub}=user;
- if(path==='/api/logout'){
-  if(m&&!sub)throw Error('Link this entry before signing out.');
-  if(m){
-   m.sessions=m.sessions.filter(s=>s.hash!==digest(key));
-   save();
+export function signIn(res,m,remember){
+ const key=token();
+ const seconds=remember===true?30*86400:12*3600;
+ m.sessions=[...(m.sessions||[]).filter(x=>x.expires>Date.now()).slice(-9),
+  {hash:digest(key),expires:Date.now()+seconds*1000}];
+ cookie(res,key,remember===true?seconds:undefined);
+}
+export function logout(res,{member,key}){
+ if(member?.login)member.sessions=member.sessions.filter(s=>s.hash!==digest(key));
+ cookie(res,'',0);
+}
+function find(pools,name){
+ for(const pool of pools){
+  const member=pool.members.find(x=>x.login?.username===name);
+  if(member)return {pool,member};
+ }
+}
+export async function credentials(pools,b,creating){
+ const username=typeof b.username==='string'?b.username.trim().toLowerCase():'';
+ if(!/^[a-z0-9_.-]{3,32}$/.test(username))throw Error('Use 3–32 letters, digits, dots, hyphens or underscores for your username.');
+ if(typeof b.password!=='string'||b.password.length>128||!b.password.length||
+    (creating&&[...b.password].length<15))throw Error('Choose a password of 15–128 characters.');
+ if(busy>=3)throw Error('Sign-in is busy. Please try again shortly.');
+ const existing=find(pools,username);
+ const salt=creating?token():existing?.member.login.salt||token();
+ busy++;
+ try{
+  const hash=await derive(b.password,salt,64,options);
+  if(creating){
+   if(find(pools,username))throw Error('Username already in use. Choose another or sign in.');
+   return {username,salt,hash:hash.toString('hex')};
   }
-  pending.delete(key);
-  cookie(res,'',0);
-  return {};
- }
- if(path==='/api/transfer'){
-  if(!m||sub)throw Error('Open your original entry first.');
-  const code=token();
-  remember(transfers,code,{member:m});
-  return {code};
- }
- if(path==='/api/claim'){
-  const original=lookup(transfers,b.code)?.member;
-  if(!original||original.googleId||!sub||m||!lookup(pending,key))throw Error('Invalid or expired transfer code.');
-  const pool=pools.find(p=>p.members.includes(original));
-  if(pool.members.some(x=>x.googleId===sub))throw Error('This Google account already belongs to the pool.');
-  original.googleId=sub;
-  delete original.session;
-  transfers.delete(b.code);
-  pending.delete(key);
-  signedIn(res,original);
-  save();
-  return {};
- }
- if(path==='/api/google'){
-  if(m)throw Error('You are already signed in.');
-  const id=await verify(b.credential);
-  if(typeof id!=='string'||!id)throw Error('Sign-in failed.');
-  const pool=b.invite?pools.find(p=>p.invite===b.invite):pools.find(p=>p.members.some(x=>x.googleId===id));
-  const existing=pool?.members.find(x=>x.googleId===id);
-  pending.delete(key);
-  if(existing){
-   signedIn(res,existing);
-   save();
-   return {returning:true};
-  }
-  const tmp=token();
-  remember(pending,tmp,{sub:id});
-  cookie(res,tmp,600);
-  return {returning:false};
- }
- throw Error('Unknown account action.');
+  if(!existing||!timingSafeEqual(hash,Buffer.from(existing.member.login.hash,'hex')))return null;
+  return existing;
+ }finally{busy--;}
 }

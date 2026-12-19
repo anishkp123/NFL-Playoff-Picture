@@ -2,12 +2,24 @@
 
 Create a private pool, share its invitation, rank the AFC and NFC seeds, fill out the bracket and predict the Super Bowl score. Commissioners set scoring and the entry lock. Enable automatic ESPN refresh in settings to score real games.
 
-## Before deploying to Ubuntu EC2
+## Deploy from your Mac
 
-1. Point a hostname you control (for example, playoffs.example.com) directly at your EC2 IPv4 address with a DNS A record. Keep the existing IP accessible for players who have old browser sessions. Allow inbound TCP 80 and 443 and restrict 22 to your Mac's public IP. Leave port 3000 private.
-2. In [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure Branding and an External audience. Add friends as test users while testing or publish for your intended audience. Create a **Web application** client. Under **Authorized JavaScript origins**, enter the exact HTTPS origin, such as `https://playoffs.example.com`, without a path. Copy the client ID. The app uses the Google Identity Services popup and verifies ID tokens on the server. No client secret is required.
-3. Create a dedicated private S3 bucket in **us-east-2** in the same AWS account. Keep Block Public Access on. Enable versioning and set a lifecycle policy for current and noncurrent backups according to your retention needs. S3 storage, requests and domain registration can cost money.
-4. Attach an EC2 IAM role to the instance, or add the following policy to its existing role. Replace BUCKET with the bucket name. Keep read/delete access separate for the administrator. Do not copy personal AWS credentials to EC2.
+1. Use the current public IPv4 address of the Ubuntu EC2 instance. Keep the same IP while migrating existing players. Allow inbound TCP 80 and 443 and restrict port 22 to your Mac's public IP. Keep port 3000 private.
+2. Run `bash deploy/mac.sh` from this repository or `bash ~/Downloads/deploy-nfl-accounts.sh` using the updated Mac copy. It uses `~/Downloads/nfl-playoff-pics-key.pem`. Supply the current IP, then a private S3 bucket name or press Enter to retain the current backup setting. A fresh installation with an empty bucket field uses local backups only.
+3. The installer pulls main into a new release, installs Node 24, runs tests, configures nginx and a short-lived Let's Encrypt IP certificate, checks renewal and restarts the systemd service. No domain or Google credentials are needed. Reuse this script for later deployments.
+4. Open the HTTPS address, create a pool and test an invitation in another browser. Save picks and verify them from a second device. Use the same IP for subsequent visits. If it changes, run the installer again and send new invitation links.
+
+## Accounts
+
+Existing players should first open the original HTTPS address in a browser that still has their old session. The app will ask them to set a username and password for that entry. This keeps picks, display name and commissioner privileges. Clearing cookies before upgrading loses this proof of ownership. Names alone cannot restore access.
+
+New players use an invitation to join an existing pool before the lock. The home page also lets anyone start a separate pool. Each username belongs to one pool entry. Use another username to join a second pool. Usernames are case insensitive and globally unique. Passwords must be 15–128 characters. Use a password manager because there is no email reset. Passwords are stored as salted scrypt hashes.
+
+Choose **Keep me signed in** only on a personal device. This creates a 30-day session. Otherwise the browser receives a session cookie with a 12-hour server limit. Browser session restore may keep session cookies after closing a window. Sign out on shared devices. Sign-out revokes only the current session. Up to ten sessions per player are retained.
+
+## Optional off-instance backups
+
+Local snapshots are lost with the underlying disk. For off-instance protection create a private S3 bucket in us-east-2 in the same AWS account, enable Block Public Access and configure lifecycle retention. S3 charges may apply. Attach this policy to the EC2 instance role, substituting the bucket name for BUCKET.
 
 ```json
 {
@@ -20,21 +32,11 @@ Create a private pool, share its invitation, rank the AFC and NFC seeds, fill ou
 }
 ```
 
-## Deploy from the Mac
-
-Run `bash deploy/mac.sh` from this repository. It expects the SSH key at `~/Downloads/nfl-playoff-pics-key.pem`. Enter the current IPv4 address, hostname, public client ID and bucket name. The script targets Ubuntu with nginx and systemd, pulls main into a fresh release, installs Node 24 and dependencies, runs tests, obtains a Let's Encrypt certificate, checks S3 writes and restarts the app. It preserves the original service's /var/lib/nfl-playoff-pics directory. Repeat for future releases. Retire the earlier deployment scripts because they point to the old checkout.
-
-After deployment, sign in, create a pool and try the invite using a second Google account in a private browser window. Save picks and sign in again on another device. The pool creator is the commissioner. Joining an existing pool requires its invitation. Anyone with the link and a Google account can join until the lock. A Google account can have only one entry per pool. Signing in from the homepage returns to the first matching pool. For another pool, sign out and use its invite link.
-
-## Existing entries
-
-Before joining or creating anything on the new hostname, open the **original HTTPS address** in the browser that still has your picks. Select **Get transfer code**. On the new hostname sign in with Google, open **Already have picks on the old site?** and paste the code. Use a separate browser profile if both addresses are identical. This preserves the entry, display name and commissioner role. Codes last ten minutes and work once. Never share a code. You need the original cookie to prove ownership. If it is missing, contact the commissioner before making a new entry. A matching name alone cannot recover an account.
-
 ## Backups and recovery
 
-State is written to /var/lib/nfl-playoff-pics/state.json. Treat all copies as private. The file contains invitations, Google subject IDs, picks and session data. Active sessions last up to 30 days on up to ten browsers. Sign out on shared devices.
+State is written to /var/lib/nfl-playoff-pics/state.json. Treat all copies as private. The file contains invitations, password hashes, picks and session data. 
 
-The daily timer runs around 05:00 UTC, catching up after downtime. It keeps about 30 days of root-only snapshots in /var/backups/nfl-playoff-pics and uploads a new encrypted snapshot under s3://BUCKET/nfl-playoff-pics/. S3 retention depends on your lifecycle settings. On first installation without data, the installer uploads a setup check. Run these on EC2 after creating a pool and check for a new JSON object in S3.
+The daily timer runs around 05:00 UTC, catching up after downtime. It keeps about 30 days of root-only snapshots in /var/backups/nfl-playoff-pics and, when configured, uploads a new encrypted snapshot under s3://BUCKET/nfl-playoff-pics/. S3 retention depends on your lifecycle settings. On first installation without data, the installer uploads a setup check. Run these on EC2 after creating a pool and check for a new JSON object in S3.
 
 ```sh
 sudo systemctl start nfl-backup.service
@@ -46,11 +48,10 @@ For recovery, first download a trusted snapshot privately using an administrator
 
 ## Local development
 
-Install Node 24, npm and curl. Add http://localhost:3000 as an authorized JavaScript origin on a development Google web client. Use a separate private data directory.
+Use Node 24, npm and curl. Keep real pool data out of the checkout.
 
 ```sh
-npm install
 npm test
 mkdir -p "$HOME/.nfl-dev"
-GOOGLE_CLIENT_ID=YOUR_WEB_CLIENT_ID PUBLIC_ORIGIN=http://localhost:3000 BIND_ADDRESS=127.0.0.1 POOL_DATA_DIR="$HOME/.nfl-dev" npm start
+PUBLIC_ORIGIN=http://localhost:3000 POOL_DATA_DIR="$HOME/.nfl-dev" npm start
 ```

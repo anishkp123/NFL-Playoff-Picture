@@ -1,4 +1,4 @@
-import {account,accounts,register} from './accounts.mjs';
+import {account,credentials,allowAttempt,signIn,logout} from './accounts.mjs';
 
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
@@ -137,10 +137,14 @@ async function body(req){
   raw+=chunk;
   if(raw.length>16000)throw Error('Request is too large.');
  }
- return JSON.parse(raw||'{}');
+ try{
+  const b=JSON.parse(raw||'{}');
+  if(b&&typeof b==='object'&&!Array.isArray(b))return b;
+ }catch{}
+ throw Error('Invalid request body.');
 }
 const assets={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/teams.mjs':['teams.mjs','text/javascript']};
-export async function handle(req,res,verify,view=dashboard){
+export async function handle(req,res,view=dashboard){
  let path;
  try{path=new URL(req.url,'http://localhost').pathname;}
  catch{return reply(res,400,{error:'Invalid URL.'});}
@@ -154,38 +158,60 @@ export async function handle(req,res,verify,view=dashboard){
   let {pool:p,member:m}=user;
   const origin=process.env.PUBLIC_ORIGIN;
   if(req.method==='GET'&&path==='/api/account'){
-   return reply(res,200,{client:process.env.GOOGLE_CLIENT_ID,origin,authenticated:Boolean(user.sub)});
+   return reply(res,200,{method:'password',authenticated:Boolean(m?.login)});
   }
   if(req.method==='POST'){
-   const oldSite=path==='/api/transfer'&&process.env.LEGACY_ORIGIN&&req.headers.origin===process.env.LEGACY_ORIGIN;
-   if(!origin||(!oldSite&&req.headers.origin!==origin)||req.headers['content-type']?.split(';')[0]!=='application/json')
+   if(!origin||req.headers.origin!==origin||req.headers['content-type']?.split(';')[0]!=='application/json')
     return reply(res,403,{error:'Open the configured site to continue.'});
-   if(['/api/google','/api/logout','/api/transfer','/api/claim'].includes(path)){
-    return reply(res,200,await accounts(path,await body(req),user,pools,res,save,verify));
+   if(path==='/api/logout'){
+    if(m&&!m.login)return reply(res,409,{error:'Set a password before signing out.'});
+    logout(res,user);
+    save();
+    return reply(res,200,{});
    }
-  }
-  if(req.method==='POST'&&['/api/create','/api/join'].includes(path)){
-   const b=await body(req);
-   if(!user.sub||m)return reply(res,403,{error:'Sign in with Google first.'});
-   const name=typeof b.name==='string'?b.name.trim().slice(0,40):'';
-   if(!name)return reply(res,400,{error:'Enter your display name.'});
-   if(path.endsWith('create')){
-    p={name:String(b.pool||'NFL Playoff Pics').trim().slice(0,60)||'NFL Playoff Pics',invite:token(),season:2026,lock:null,live:false,results:sample,rules:{...points},members:[]};
-    m=register(user,p,res,name);
-    p.owner=m.id;
-    pools.push(p);
-   }else{
-    p=pools.find(pool=>pool.invite===b.invite);
-    if(!p||typeof b.invite!=='string'||!b.invite)return reply(res,403,{error:'This invite is invalid.'});
-    if(locked(p))return reply(res,409,{error:'This pool has already locked.'});
-    if(p.members.some(x=>x.name.toLowerCase()===name.toLowerCase()))return reply(res,409,{error:'That display name is already taken.'});
-    m=register(user,p,res,name);
+   if(['/api/login','/api/create','/api/join','/api/claim'].includes(path)){
+    if(!allowAttempt(req))return reply(res,429,{error:'Too many attempts. Try again in a minute.'});
+    const b=await body(req);
+    if(path==='/api/claim'){
+     if(!m||m.login)return reply(res,403,{error:'Open your original entry first.'});
+     const login=await credentials(pools,b,true);
+     if(m.login)return reply(res,409,{error:'Already linked. Sign in again.'});
+     m.login=login;
+     delete m.session;
+     delete m.googleId;
+     m.sessions=[];
+    }else if(m){
+     return reply(res,409,{error:'Already signed in. Reload to continue.'});
+    }else if(path==='/api/login'){
+     const match=await credentials(pools,b,false);
+     if(!match)return reply(res,401,{error:'Incorrect username or password.'});
+     m=match.member;
+    }else{
+     const name=typeof b.name==='string'?b.name.trim().slice(0,40):'';
+     if(!name)return reply(res,400,{error:'Enter your display name.'});
+     const join=path==='/api/join';
+     if(join){
+      p=pools.find(pool=>pool.invite===b.invite);
+      if(!p||typeof b.invite!=='string'||!b.invite)return reply(res,403,{error:'This invite is invalid.'});
+     }
+     const login=await credentials(pools,b,true);
+     m={id:token(),name,login,entry:null};
+     if(join){
+      if(locked(p))return reply(res,409,{error:'This pool has already locked.'});
+      if(p.members.some(x=>x.name.toLowerCase()===name.toLowerCase()))return reply(res,409,{error:'That display name is already taken.'});
+      p.members.push(m);
+     }else{
+      p={name:String(b.pool||'NFL Playoff Pics').trim().slice(0,60)||'NFL Playoff Pics',invite:token(),season:2026,lock:null,live:false,results:sample,rules:{...points},members:[m],owner:m.id};
+      pools.push(p);
+     }
+    }
+    signIn(res,m,b.remember);
+    save();
+    return reply(res,200,{ok:true});
    }
-   save();
-   return reply(res,200,await view(p,m));
   }
   if(req.method==='GET'&&path==='/api/pool')return reply(res,200,p?await view(p,m):null);
-  if(!p||!user.sub)return reply(res,401,{error:'Join with an invitation or create your own pool.'});
+  if(!p||!m.login)return reply(res,401,{error:'Join with an invitation or create your own pool.'});
   if(req.method==='POST'&&path==='/api/entry'){
    const b=await body(req);
    if(locked(p))return reply(res,409,{error:'Picks have locked.'});
@@ -222,10 +248,10 @@ async function refresh(){
  }
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
- if(!process.env.GOOGLE_CLIENT_ID||!process.env.PUBLIC_ORIGIN)throw Error('Configure GOOGLE_CLIENT_ID and PUBLIC_ORIGIN.');
+ const origin=new URL(process.env.PUBLIC_ORIGIN);
+ if(origin.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(origin.hostname))throw Error('Use HTTPS outside local development.');
  if(!pools.length)save();
- const {verify}=await import('./google.mjs');
- const server=createServer((req,res)=>handle(req,res,verify));
- server.listen(Number(process.env.PORT||3000),process.env.BIND_ADDRESS||'0.0.0.0',refresh);
+ const server=createServer((req,res)=>handle(req,res));
+ server.listen(Number(process.env.PORT||3000),process.env.BIND_ADDRESS||'127.0.0.1',refresh);
  setInterval(refresh,300_000).unref();
 }
