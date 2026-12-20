@@ -20,7 +20,7 @@ export function account(req,pools){
  const hash=digest(key);
  for(const pool of pools){
   const member=pool.members.find(x=>(!x.login&&x.session===key)||x.sessions?.some(s=>s.hash===hash&&s.expires>Date.now()));
-  if(member)return {key,pool,member};
+  if(member&&!member.removed)return {key,pool,member};
  }
  return {};
 }
@@ -46,7 +46,7 @@ function find(pools,name){
   if(member)return {pool,member};
  }
 }
-export async function credentials(pools,b,creating){
+export async function credentials(pools,b,creating,replacing=null){
  const username=typeof b.username==='string'?b.username.trim().toLowerCase():'';
  if(!/^[a-z0-9_.-]{3,32}$/.test(username))throw Error('Use 3–32 letters, digits, dots, hyphens or underscores for your username.');
  if(typeof b.password!=='string'||b.password.length>128||!b.password.length)throw Error('Enter a password of up to 128 characters.');
@@ -59,10 +59,11 @@ export async function credentials(pools,b,creating){
  try{
   const hash=await derive(b.password,salt,64,options);
   if(creating){
-   if(find(pools,username))throw Error('Username already in use. Choose another or sign in.');
+   const taken=find(pools,username);
+   if(taken&&taken.member!==replacing)throw Error('Username already in use. Choose another or sign in.');
    return {username,salt,hash:hash.toString('hex')};
   }
-  if(!existing||!timingSafeEqual(hash,Buffer.from(existing.member.login.hash,'hex')))return null;
+  if(!existing||existing.member.removed||!timingSafeEqual(hash,Buffer.from(existing.member.login.hash,'hex')))return null;
   return existing;
  }finally{busy--;}
 }

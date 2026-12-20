@@ -17,6 +17,16 @@ New players use an invitation to join an existing pool before the lock. The home
 
 Choose **Keep me signed in** only on a personal device. This creates a 30-day session. Otherwise the browser receives a session cookie with a 12-hour server limit. Browser session restore may keep session cookies after closing a window. Sign out on shared devices. Sign-out revokes only the current session. Up to ten sessions per player are retained.
 
+## Commissioner review
+
+Open **Settings** and save the league name, buy-in in USD and optional instructions under **League details**. Notes are visible to members. Do not enter private payment information. Closing registration blocks new signups while current players can still edit until the picks lock. Replacing the invitation immediately invalidates the old link.
+
+Under **Members and entries**, match each username to a payment you have received outside the app. Use **Confirm payment & approve** for a paid league or **Approve** for a free one. The app records your confirmation and amount, and does not process money. Players without picks cannot be approved. All non-commissioner entries, including older submissions, start pending. Only approved submissions count. The commissioner’s own saved entry counts automatically. Approval persists across edits before the deadline. Changing the buy-in keeps earlier approvals at the recorded amount. Review those separately if needed.
+
+Declining or marking an entry pending takes it off the leaderboard. Removal also signs the player out and blocks login. Restoration keeps the original picks and requires approval again. Username and display name stay reserved during removal. Save any changes to each settings form before leaving it.
+
+Open your name in the header for account settings or sign-out. Changing the password revokes sessions on other devices.
+
 ## Optional off-instance backups
 
 Local snapshots are lost with the underlying disk. For off-instance protection create a private S3 bucket in us-east-2 in the same AWS account, enable Block Public Access and configure lifecycle retention. S3 charges may apply. Attach this policy to the EC2 instance role, substituting the bucket name for BUCKET.

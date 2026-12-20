@@ -1,3 +1,4 @@
+import {locked,poolView,manage,rename} from './league.mjs';
 import {account,credentials,allowAttempt,signIn,logout} from './accounts.mjs';
 
 import {createServer} from 'node:http';
@@ -111,13 +112,9 @@ function sync(season,force=false){
  pending.set(season,task);
  return task;
 }
-const locked=p=>Boolean(p.lock&&Date.now()>=Date.parse(p.lock));
 async function dashboard(p,m){
  const records=await getStandings(p.season).catch(()=>standingsCache.get(p.season));
- const rows=p.members.filter(x=>x.entry).map(x=>({name:x.name,id:x.id,...score(x.entry,p.results,p.rules),entry:locked(p)||x.id===m.id?x.entry:null}));
- rows.sort((a,b)=>b.total-a.total||(a.error??Infinity)-(b.error??Infinity));
- return {name:p.name,season:p.season,lock:p.lock,locked:locked(p),live:p.live,results:p.results,records:records?.records||{},picture:records?.picture||null,rows,rules:p.rules,
-  count:p.members.length,me:{id:m.id,name:m.name,owner:m.id===p.owner,entry:m.entry},invite:m.id===p.owner?p.invite:null};
+ return poolView(p,m,records);
 }
 function validEntry(b){
  const {seeds,picks,score:prediction}=b;
@@ -175,7 +172,7 @@ export async function handle(req,res,view=dashboard){
     if(path==='/api/claim'){
      if(!m||m.login)return reply(res,403,{error:'Open your original entry first.'});
      const login=await credentials(pools,b,true);
-     if(m.login)return reply(res,409,{error:'Already linked. Sign in again.'});
+     if(m.removed||m.login)return reply(res,409,{error:'Already linked. Sign in again.'});
      m.login=login;
      delete m.session;
      delete m.googleId;
@@ -197,6 +194,8 @@ export async function handle(req,res,view=dashboard){
      const login=await credentials(pools,b,true);
      m={id:token(),name,login,entry:null};
      if(join){
+      if(p.invite!==b.invite)return reply(res,403,{error:'This invitation expired.'});
+      if(p.closed)return reply(res,409,{error:'Registration is closed.'});
       if(locked(p))return reply(res,409,{error:'This pool has already locked.'});
       if(p.members.some(x=>x.name.toLowerCase()===name.toLowerCase()))return reply(res,409,{error:'That display name is already taken.'});
       p.members.push(m);
@@ -212,6 +211,34 @@ export async function handle(req,res,view=dashboard){
   }
   if(req.method==='GET'&&path==='/api/pool')return reply(res,200,p?await view(p,m):null);
   if(!p||!m.login)return reply(res,401,{error:'Join with an invitation or create your own pool.'});
+  if(req.method==='POST'&&path==='/api/manage'){
+   if(m.id!==p.owner)return reply(res,403,{error:'Only the commissioner can manage members.'});
+   manage(p,m,await body(req));
+   save();
+   return reply(res,200,poolView(p,m,standingsCache.get(p.season)));
+  }
+  if(req.method==='POST'&&path==='/api/profile'){
+   const b=await body(req);
+   if(m.removed)return reply(res,403,{error:'Access revoked.'});
+   rename(p,m,b.name);
+   save();
+   return reply(res,200,poolView(p,m,standingsCache.get(p.season)));
+  }
+  if(req.method==='POST'&&path==='/api/password'){
+   if(!allowAttempt(req))return reply(res,429,{error:'Try again in a minute.'});
+   const b=await body(req);
+   const original=m.login;
+   const username=original.username;
+   const match=await credentials(pools,{username,password:b.current},false);
+   if(match?.member!==m)return reply(res,403,{error:'Incorrect current password.'});
+   const next=await credentials(pools,{username,password:b.password},true,m);
+   if(m.removed||m.login!==original||account(req,pools).member!==m)return reply(res,409,{error:'Please log in again.'});
+   m.login=next;
+   m.sessions=[];
+   signIn(res,m,false);
+   save();
+   return reply(res,200,{ok:true});
+  }
   if(req.method==='POST'&&path==='/api/entry'){
    const b=await body(req);
    if(locked(p))return reply(res,409,{error:'Picks have locked.'});

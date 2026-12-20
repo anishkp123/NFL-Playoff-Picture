@@ -67,3 +67,23 @@ main{padding:30px 0 45px;min-height:78vh}.hero{position:relative;overflow:hidden
 .account-mode button{flex:1;padding:10px 4px;background:transparent;border:0;border-bottom:3px solid transparent;color:var(--muted);font-weight:700;font-size:17px}
 .account-mode button[aria-pressed=true]{border-color:var(--accent);color:var(--text)}
 #password-help{color:var(--muted);line-height:1.5;font-size:13px;margin-top:-4px}
+#user-menu{position:relative;color:var(--text)}
+#user-menu summary{display:flex;align-items:center;gap:5px;cursor:pointer;font-weight:700;min-height:40px}
+#user-menu summary::-webkit-details-marker{display:none}
+.menu-name{max-width:min(150px,28vw);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.user-options{position:absolute;z-index:20;top:calc(100% + 6px);right:0;min-width:185px;padding:6px;border-radius:10px;border:1px solid var(--line);background:var(--panel);box-shadow:0 10px 32px #0004}
+.user-options button{display:block;width:100%;text-align:left;border:0;border-radius:6px;padding:12px;background:transparent;color:var(--text);font-size:14px}
+.user-options button:hover{background:var(--line)}
+.user-options #logout{border-top:1px solid var(--line)}
+.stacked{display:grid;align-content:start;gap:16px}
+.stacked .toggle,.member-row .actions{margin:0}
+.stacked textarea{display:block;resize:vertical;width:100%;font:inherit;font-weight:400;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:7px;margin-top:6px;padding:10px}
+.league-notes{white-space:pre-wrap;overflow-wrap:anywhere}
+.member-row{border-top:1px solid var(--line);padding:16px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;overflow-wrap:anywhere}
+.member-row:last-child{padding-bottom:0}
+.member-row small,.stacked small{display:block;color:var(--muted);line-height:1.5;font-size:13px;margin-top:4px}
+.member-row button{padding:9px 12px;font-size:13px}
+.member-row .remove,.user-options #logout{color:#ffa4a4}
+[data-theme=light] .member-row .remove,[data-theme=light] .user-options #logout{color:#ae2323}
+.summary div{min-width:0;overflow-wrap:anywhere}
+@media(max-width:700px){.user-options{right:auto;left:0}.account{width:100%;justify-content:space-between}}

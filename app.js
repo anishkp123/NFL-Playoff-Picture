@@ -93,7 +93,7 @@ function rankings(full=false){
  (full?data.rows:data.rows.slice(0,5)).map(row=>{
   const rank=rankOf(row);
   return '<tr><td><span class="rank">'+rank+'</span></td><td><span class="avatar">'+esc(row.name.slice(0,2).toUpperCase())+'</span>'+playerName(row)+'</td><td>'+row.seedPoints+'</td><td>'+row.bracketPoints+'</td><td><strong class="accent">'+row.total+'</strong></td>'+(full?'<td>'+(row.error??'—')+'</td>':'')+'</tr>';
- }).join('')+'</tbody></table></div>':'<p class="empty">The leaderboard starts when the first entry is submitted.</p>')+'</section>';
+ }).join('')+'</tbody></table></div>':'<p class="empty">No entries have been approved yet.</p>')+'</section>';
 }
 function savedPicks(){
  const entry=data.me.entry;
@@ -105,9 +105,9 @@ function savedPicks(){
   '<details class="panel disclosure"><summary>My bracket and Super Bowl prediction</summary><p>'+esc(teams[final.a]?.name)+' '+entry.score[0]+' · '+esc(teams[final.b]?.name)+' '+entry.score[1]+'</p>'+matchups(entry,true)+'</details></section>';
 }
 function overview(){
- return '<section class="summary"><div><small>YOUR POOL</small><strong>'+esc(data.name)+'</strong></div><div><small>POOL MEMBERS</small><strong>'+data.count+'</strong></div><div><small>ENTRY STATUS</small><strong>'+(data.locked?'Locked':data.me.entry?'Submitted':'Open')+'</strong></div><div><small>PICKS LOCK</small><strong>'+(data.lock?esc(date(data.lock)):'To be set')+'</strong></div></section>'+
+ return '<section class="summary"><div><small>YOUR POOL</small><strong>'+esc(data.name)+'</strong></div><div><small>POOL MEMBERS</small><strong>'+data.count+'</strong></div><div><small>ENTRY STATUS</small><strong>'+(data.me.status)+'</strong></div><div><small>PICKS LOCK</small><strong>'+(data.lock?esc(date(data.lock)):'To be set')+'</strong></div></section>'+
  (data.me.owner?'<div class="actions"><a class="secondary" href="#invite-panel">Invite friends</a></div>':'')+
- savedPicks()+
+ leagueInfo()+savedPicks()+
  currentPicture()+
  (data.me.owner?invitePanel():'')+rankings();
 }
@@ -165,13 +165,101 @@ function pickView(){
 function invitePanel(){
  const url=new URL('/',location.origin);
  url.searchParams.set('invite',data.invite);
- return '<section class="panel invite" id="invite-panel"><h2>Invite friends</h2><p>Share this link before the picks lock. To test as a second player, open it in a separate browser profile.</p>'+
+ return '<section class="panel invite" id="invite-panel"><h2>Invite friends</h2><p>'+(data.closed||data.locked?'Registration is closed.':'Share privately. Entries need your approval.')+'</p>'+
  '<div class="invite-actions"><label><span class="sr">Private invite link</span><input id="invite-link" type="url" readonly value="'+esc(url.href)+'"></label><button type="button" class="secondary" data-copy>Copy invite link</button></div></section>';
+}
+const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+function leagueInfo(){
+ const status=data.me.status;
+ const message=data.me.owner?'Only approved submissions appear in the standings.':
+  status==='Approved'?'Your entry counts in the standings.':
+  status==='Declined'?'Your entry was declined. Contact the commissioner.':
+  status==='Pending'?'Your picks are saved and awaiting commissioner approval.':
+  'Save your picks for commissioner approval before the deadline.';
+ return '<section class="panel settings league-info"><strong>'+(data.buyIn?'Buy-in: '+money(data.buyIn):'No buy-in')+'</strong><p>'+message+'</p>'+
+  (data.notes?'<p class="league-notes">'+esc(data.notes)+'</p>':'')+
+  (data.me.owner?'<button class="secondary" data-page="settings">Review entries ('+data.members.filter(x=>x.status==='Pending').length+' pending)</button>':'')+'</section>';
+}
+function memberRow(x){
+ const self=x.id===data.me.id;
+ const control=(action,label,style='secondary')=>'<button type="button" class="'+style+'" data-manage="'+action+'" data-id="'+esc(x.id)+'">'+label+'</button>';
+ let actions='';
+ if(!self){
+  if(x.status==='Removed')actions=control('restore','Restore');
+  else{
+   if(x.status!=='No picks'){
+    if(x.status!=='Approved')actions+=control('approve',data.buyIn?'Confirm payment & approve':'Approve','primary');
+    if(x.status!=='Pending')actions+=control('pending','Mark pending');
+    if(x.status!=='Declined')actions+=control('decline','Decline');
+   }
+   actions+=control('remove','Remove','secondary remove');
+  }
+ }
+ const stamp=x.approvedAt?' · '+(x.amount?money(x.amount)+' confirmed · ':'')+esc(date(x.approvedAt)):'';
+ return '<div class="member-row"><div><strong>'+esc(x.name)+'</strong> '+(self?'(commissioner)':'')+
+  '<small>'+(x.username?'@'+esc(x.username)+' · ':'')+x.status+stamp+'</small></div><div class="actions">'+actions+'</div></div>';
+}
+function membersPanel(){
+ const order=['Pending','Approved','No picks','Declined','Removed'];
+ const sorted=[...data.members].sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));
+ return '<h2>Members and entries</h2><p>'+sorted.filter(x=>x.status==='Pending').length+' pending · '+data.rows.length+' approved</p>'+
+  '<p>'+(data.buyIn?'Confirm the '+money(data.buyIn)+' buy-in outside the app before approving. ':'')+
+  'Check each username before approving. Approval stays with the player when picks change. Removed players lose access and can be restored.</p>'+
+  sorted.map(memberRow).join('');
+}
+function detailsForm(){
+ return '<form class="panel settings stacked" id="league-form"><h2>League details</h2>'+
+  '<div class="two"><label>League name<input name="league" required maxlength="60" value="'+esc(data.name)+'"></label>'+
+  '<label>Buy-in (USD)<input name="buyIn" type="number" min="0" step="0.01" max="999999.99" required value="'+(data.buyIn/100).toFixed(2)+'"></label></div>'+
+  '<label>League notes<textarea name="notes" rows="3" maxlength="800" placeholder="Payment instructions, rules or announcements">'+esc(data.notes)+'</textarea></label>'+
+  '<small>Everyone in the league can see these details. Changing the amount keeps previous approvals.</small>'+
+  '<label class="toggle"><input name="closed" type="checkbox" '+(data.closed?'checked':'')+'> Close registration without locking existing picks</label>'+
+  '<div>'+button('Save league details')+'</div></form>';
+}
+function profile(){
+ return '<div class="page-head"><h1>Account settings</h1></div><div class="two">'+
+  '<form id="profile-form" class="panel settings stacked"><h2>Profile</h2><p>Username: '+esc(data.me.username)+'</p>'+
+  '<label>Display name<input required name="name" maxlength="40" value="'+esc(data.me.name)+'"></label><div>'+button('Save display name')+'</div></form>'+
+  '<form id="password-form" class="panel settings stacked"><h2>Change password</h2>'+
+  '<input type="hidden" autocomplete="username" value="'+esc(data.me.username)+'">'+
+  '<label>Current password<input type="password" name="current" required autocomplete="current-password"></label>'+
+  '<label>New password<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>'+
+  '<small>Use at least 8 characters, a number and a special character. This signs out other devices.</small>'+
+  '<div>'+button('Change password')+'</div></form></div>';
+}
+function accountMenu(){
+ return '<details id="user-menu"><summary><span class="avatar">'+esc(data.me.name.slice(0,2).toUpperCase())+'</span><span class="menu-name">'+esc(data.me.name)+'</span> ▾</summary>'+
+  '<div class="user-options"><button data-page="profile">Account settings</button>'+
+  (data.me.owner?'<button data-page="settings">League settings</button>':'')+
+  '<button id="logout">Sign out</button></div></details>';
+}
+async function manageMember(el){
+ const action=el.dataset.manage;
+ const target=data.members.find(x=>x.id===el.dataset.id);
+ const who=target?target.name+(target.username?' (@'+target.username+')':''):'';
+ const prompts={
+  rotate:'Replace the invite link? The current link will stop working.',
+  remove:'Remove '+who+' and sign them out on all devices? Their picks will be kept for restoration.',
+  restore:'Restore '+who+'? Their picks will need approval again.',
+  approve:(data.buyIn?'Confirm you received '+money(data.buyIn)+' from '+who+' and approve this entry?':'Approve the entry for '+who+'?'),
+  decline:'Decline the entry for '+who+'? It will not count in the standings.',
+  pending:'Return '+who+' to pending and remove their entry from the standings?'
+ };
+ if(!confirm(prompts[action]))return;
+ el.disabled=true;
+ try{
+  data=await api('manage',{action,id:el.dataset.id,buyIn:data.buyIn});
+  if(page!=='settings')return;
+  document.querySelector('#members').innerHTML=membersPanel();
+  if(action==='rotate')document.querySelector('#invite-panel').outerHTML=invitePanel();
+  toast(action==='rotate'?'New invite link created.':'Member updated.');
+ }catch(error){toast(error.message);el.disabled=false;}
 }
 function settings(){
  const local=data.lock?new Date(Date.parse(data.lock)-new Date(data.lock).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
- return '<div class="page-head"><div class="eyebrow">COMMISSIONER</div><h1>Pool settings</h1><p>Manage your invitation, lock time, scoring, and results source.</p></div>'+
- invitePanel()+
+ return '<div class="page-head"><div class="eyebrow">COMMISSIONER</div><h1>League settings</h1></div>'+
+ '<section class="panel settings" id="members">'+membersPanel()+'</section>'+
+ detailsForm()+invitePanel()+'<button type="button" class="secondary" data-manage="rotate">Replace invite link</button>'+
  '<form class="panel settings" id="settings-form"><div class="two"><label>NFL season<input name="season" type="number" min="2021" max="2099" required value="'+data.season+'"></label><label>Single entry lock (your local time)<input name="lock" type="datetime-local" value="'+local+'"></label></div>'+
  '<label class="toggle"><input name="live" type="checkbox" '+(data.live?'checked':'')+'> Automatically refresh ESPN results</label><p>'+(data.results.time?'Last successful sync '+esc(date(data.results.time)):'Pool scoring uses sample data. The playoff picture and team records still update from ESPN.')+'</p>'+
  '<h2>Scoring</h2><div class="rules">'+Object.keys(data.rules).map((key,i)=>'<label>'+rulesLabels[i]+'<input type="number" name="'+key+'" min="0" max="100" required value="'+data.rules[key]+'"></label>').join('')+'</div>'+button('Save settings')+'</form>';
@@ -182,12 +270,12 @@ function render(){
   return;
  }
  nav.innerHTML=data?[['overview','Overview'],['leaderboard','Leaderboard'],...(data.me.owner?[['settings','Settings']]:[])].map(([key,label])=>'<button data-page="'+key+'" class="'+(page===key?'active':'')+'">'+label+'</button>').join(''):'';
- identity.innerHTML=data?'<span class="avatar">'+esc(data.me.name.slice(0,2).toUpperCase())+'</span> <span>'+esc(data.me.name)+'</span>':'<span class="private"><b></b> Invite only</span>';
- if(auth.authenticated)nav.innerHTML+='<button id="logout">Sign out</button>';
+ identity.innerHTML=data?accountMenu():'<span class="private"><b></b> Invite only</span>';
  if(!data||(invite&&page==='join'))app.innerHTML=entryPage();
  else if(page==='overview')app.innerHTML=overview();
  else if(page==='picks')app.innerHTML=pickView();
- else if(page==='settings')app.innerHTML=settings();
+ else if(page==='profile')app.innerHTML=profile();
+ else if(page==='settings'&&data.me.owner)app.innerHTML=settings();
  else app.innerHTML='<div class="page-head"><div class="eyebrow">'+esc(data.name)+'</div><h1>Leaderboard</h1><p>'+(data.locked?'Select a player’s name to see their picks.':'Other players’ picks are revealed at the lock.')+'</p></div>'+podium()+rankings(true);
 }
 function prune(){
@@ -208,6 +296,10 @@ function placeTeam(tile){
 }
 document.addEventListener('dblclick',e=>placeTeam(e.target.closest('[data-team]')));
 document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){
+  const menu=document.querySelector('#user-menu[open]');
+  if(menu){menu.open=false;menu.querySelector('summary').focus();}
+ }
  const tile=e.target.closest('[data-team]');
  if(e.key==='Enter'&&tile){
   e.preventDefault();
@@ -215,6 +307,8 @@ document.addEventListener('keydown',e=>{
  }
 });
 document.addEventListener('click',async e=>{
+ const menu=document.querySelector('#user-menu');
+ if(menu&&!menu.contains(e.target))menu.open=false;
  const el=e.target.closest('button');
  if(!el)return;
  if(el.dataset.mode){
@@ -225,7 +319,9 @@ document.addEventListener('click',async e=>{
   document.querySelector('#entry-form input').focus();
   return;
  }
+ if(el.dataset.manage){await manageMember(el);return;}
  if(el.id==='logout'){
+  if(!confirm('Sign out on this device?'))return;
   try{await api('logout',{});location.reload();}catch(error){toast(error.message);}
   return;
  }
@@ -294,9 +390,25 @@ document.addEventListener('submit',async e=>{
    location.replace('/');
    return;
   }
+  if(form.id==='profile-form'){
+   data=await api('profile',{name:values.name});
+   toast('Display name updated.');
+  }
+  if(form.id==='password-form'){
+   await api('password',values);
+   toast('Password changed. Other devices signed out.');
+  }
+  if(form.id==='league-form'){
+   data=await api('manage',{action:'details',name:values.league,buyIn:Math.round(Number(values.buyIn)*100),notes:values.notes,closed:values.closed==='on'});
+   document.querySelector('#members').innerHTML=membersPanel();
+   document.querySelector('#invite-panel').outerHTML=invitePanel();
+   e.submitter?.removeAttribute('disabled');
+   toast('League details updated.');
+   return;
+  }
   if(form.id==='score-form'){
    data=await api('entry',{...draft,score:draft.score.map(Number)});
-   toast('Your picks are saved.');
+   toast('Picks saved. Entry status: '+data.me.status+'.');
   }
   if(form.id==='settings-form'){
    data=await api('settings',{season:values.season,lock:values.lock?new Date(values.lock).toISOString():null,live:Boolean(values.live),rules:Object.fromEntries(Object.keys(data.rules).map(key=>[key,values[key]]))});
@@ -326,6 +438,7 @@ setInterval(async()=>{
    render();
    app.querySelectorAll('details').forEach((item,i)=>{item.open=Boolean(openDetails[i]);});
   }
+  else if(changed&&page==='settings'&&document.querySelector('#members'))document.querySelector('#members').innerHTML=membersPanel();
   else if(recordsChanged)document.querySelectorAll('[data-record]').forEach(node=>{
    const value=data.records?.[node.dataset.record];
    node.textContent=value?' · '+value:'';

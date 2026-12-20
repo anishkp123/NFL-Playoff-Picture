@@ -13,10 +13,12 @@ test('pool invites, private entries, lock permissions and restart',async t=>{
  const legacy='b'.repeat(48);
  writeFileSync(join(dir,'state.json'),JSON.stringify([{owner:'old',members:[{id:'old',session:legacy,entry:{score:[27,24]}}]}]));
  let {handle}=await import('../server.mjs');
+ let ip=0;
  const view=async(p,m)=>({invite:p.owner===m.id?p.invite:null,entry:m.entry});
  function browser(cookie=''){
+  const address='192.0.2.'+(++ip);
   return async (route,data,status=200,site=origin)=>{
-   const req={method:data?'POST':'GET',url:'/api/'+route,headers:{cookie,origin:site,'content-type':'application/json'},
+   const req={method:data?'POST':'GET',url:'/api/'+route,headers:{cookie,'x-forwarded-for':address,origin:site,'content-type':'application/json'},
     async *[Symbol.asyncIterator](){yield JSON.stringify(data);}};
    let result,code;
    const res={writeHead(n){code=n;},end(body){result=JSON.parse(body);},setHeader(k,v){cookie=v.split(';')[0];}};
@@ -38,9 +40,18 @@ test('pool invites, private entries, lock permissions and restart',async t=>{
  await b('join',{invite,...player,remember:true});
  assert.equal((await b('pool')).invite,null);
  await b('settings',{},403);
+ await b('manage',{action:'rotate'},403);
+ const details={action:'details',name:'Test league',notes:'Our league',buyIn:500,closed:true};
+ const league=await a('manage',details);
+ const id=league.members[1].id;
+ await browser()('join',{invite,username:'unused',password,name:'Late'},409);
+ await a('manage',{...details,closed:false});
+ await b('profile',{name:'A'},400);
+ assert.equal((await b('profile',{name:'Player'})).me.name,'Player');
  const entry={seeds:sample.seeds,picks:{},score:[24,17]};
  for(let i=0;i<4;i++)for(const game of bracket(entry.seeds,entry.picks))if(game.round===i)entry.picks[game.id]=game.a;
  await b('entry',entry);
+ assert.equal((await a('manage',{action:'approve',id,buyIn:500})).rows.length,1);
  ({handle}=await import('../server.mjs?restart'));
  const laptop=browser();
  await laptop('login',{...player,password:'wrong'},401);
@@ -61,4 +72,16 @@ test('pool invites, private entries, lock permissions and restart',async t=>{
  await laptop('logout',{});
  assert.equal(await laptop('pool'),null);
  assert.deepEqual((await b('pool')).entry,entry);
+ await a('manage',{action:'remove',id});
+ assert.equal(await b('pool'),null);
+ await b('login',player,401);
+ await a('manage',{action:'restore',id});
+ await b('login',player);
+ assert.deepEqual((await b('pool')).entry,entry);
+ await laptop('login',player);
+ await b('password',{current:'wrong',password:'different1!'},403);
+ await b('password',{current:password,password:'different1!'});
+ assert.equal(await laptop('pool'),null);
+ await laptop('login',player,401);
+ await laptop('login',{...player,password:'different1!'});
 });

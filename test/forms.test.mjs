@@ -33,3 +33,26 @@ test('checkbox reveals and masks the password',()=>{
   assert.equal(input.type,checked?'text':'password');
  }
 });
+
+test('account menu and commissioner controls render only for intended roles',async()=>{
+ const {poolView}=await import('../league.mjs');
+ const {sample,points}=await import('../teams.mjs');
+ const owner={name:'Host',id:'a',login:{username:'host'}};
+ const member={name:'<Player>',id:'b',entry:{},login:{username:'player'}};
+ const pool={name:'Friends',members:[owner,member],owner:'a',notes:'<script>',buyIn:1000,invite:'invite',rules:points,season:2026,results:sample};
+ const sections=app.slice(app.indexOf('function invitePanel'),app.indexOf('function render()'));
+ const ui=Function('data','location','esc','button','rulesLabels',sections+
+  ';return {menu:accountMenu(),profile:profile(),info:leagueInfo(),admin:data.me.owner?settings():null}');
+ const render=m=>ui(poolView(pool,m),{origin:'https://example.com'},v=>String(v).replaceAll('<','&lt;'),v=>v,[]);
+ const admin=render(owner);
+ assert.match(admin.admin,/Confirm payment & approve/);
+ assert.match(admin.admin,/data-manage="remove" data-id="b"/);
+ assert.doesNotMatch(admin.admin,/data-manage="remove" data-id="a"|<script>|<Player>/);
+ assert.match(admin.menu,/League settings/);
+ const player=render(member);
+ assert.match(player.info,/awaiting commissioner approval/);
+ assert.match(player.menu,/Account settings/);
+ assert.match(player.menu,/Sign out/);
+ assert.doesNotMatch(player.menu,/League settings/);
+ assert.match(player.profile,/Change password/);
+});
